@@ -56,6 +56,20 @@ test('carries RTP, keyframe requests and release through to the track', () => {
   assert.equal(t.state.stopped, 1);
 });
 
+test('passes the peer repair allowance to the sender without gating originals or PLI', () => {
+  const t = transport();
+  const allow = () => false;
+  const slot = videoSlot(t.media, t.peer, { payloadType: 96, profileLevelId: '42e01f' }, allow);
+  assert.equal(t.transceiver.sender.allowRetransmission, allow);
+  const packet = Buffer.from([1, 2, 3]);
+  slot.write(packet);
+  assert.deepEqual(t.written, [packet]);
+  let keyframes = 0;
+  slot.onKeyframeRequest(() => { keyframes++; });
+  t.pli.emit();
+  assert.equal(keyframes, 1);
+});
+
 const VIDEO_TRACK = `
 video: {start_timeout_ms: 5000, stop_grace_ms: 5000, retry_min_interval_ms: 1000, pli_min_interval_ms: 200}
 video_tracks:
@@ -107,6 +121,8 @@ test('loads the replay recording named by the environment', async () => {
   // native loader, which this test refuses to provide.
   const unavailable = async () => { throw new Error('native unavailable'); };
   await assert.rejects(launch(env, unavailable), /native unavailable/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_RETRANSMIT_KBPS: '401' }, unavailable), /invalid_video_rtp_retransmit_budget/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_RETRANSMIT_KBPS: '32' }, unavailable), /native unavailable/);
   await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '185' }, unavailable), /native unavailable/);
   await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '401' }, unavailable), /invalid_video_rtp_pacing/);
   await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '185', BRIDGE_VIDEO_RTP_MAX_QUEUE_MS: '1001' },
@@ -129,7 +145,7 @@ test('serves a configured track through the real startup path', async () => {
     },
     QoS: class {}, MessageIntrospector: class { get schema() { return definition; } },
   };
-  const app = await launch({ ...env, BRIDGE_VIDEO_RTP_PARAMETER_SETS: 'standalone' }, async (name: string) => name === 'rclnodejs' ? { default: rcl }
+  const app = await launch({ ...env, BRIDGE_VIDEO_RTP_PARAMETER_SETS: 'standalone', BRIDGE_VIDEO_RTP_RETRANSMIT_KBPS: '32' }, async (name: string) => name === 'rclnodejs' ? { default: rcl }
     : { ...t.media, RTCPeerConnection: class { constructor() { peer = Object.assign(fakePeer(), { addTransceiver: t.peer.addTransceiver }); return peer; } } });
   assert.deepEqual(app.videoDiagnostics(), [{ track: 'front', backend: 'fixture', state: 'idle', viewers: 0, packets: 0, keyframeRequests: 0 }]);
   // A real offer carrying one receive-only section reaches werift through the CLI's own wiring.
@@ -137,6 +153,7 @@ test('serves a configured track through the real startup path', async () => {
     'a=recvonly', 'a=rtpmap:96 H264/90000', 'a=fmtp:96 packetization-mode=1;profile-level-id=42e01f'].join('\r\n')), 200);
   assert.equal(t.state.direction, 'sendonly');
   assert.ok(peer);
+  assert.equal(typeof t.transceiver.sender.allowRetransmission, 'function');
   await app.close();
 });
 

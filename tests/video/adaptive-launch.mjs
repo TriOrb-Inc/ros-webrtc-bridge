@@ -59,6 +59,7 @@ async function samplePeers() {
           retransmittedPacketsSent: sample.retransmittedPacketsSent ?? 0,
           retransmittedPayloadBytesSent: sample.retransmittedBytesSent ?? 0,
           nackCount: sample.nackCount ?? 0,
+          retransmissionsSuppressed: sample.retransmissionsSuppressed ?? 0,
           pliCount: sample.pliCount ?? 0,
         })),
     };

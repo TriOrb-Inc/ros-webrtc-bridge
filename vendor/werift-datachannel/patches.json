@@ -418,5 +418,49 @@
         "after": "Holds the re-configuration request sequence number of the incoming request; otherwise holds one less than the next expected request sequence number."
       }
     ]
+  },
+  {
+    "file": "lib/webrtc/src/media/rtpSender.js",
+    "reason": "Allow the bridge to bound cached RTP video repair before sending, without affecting original RTP or other RTCP feedback.",
+    "beforeSha256": "d5bd4c115f815b43868dce376ed0f6648f2a1b29b90da463a16319b836b8035d",
+    "afterSha256": "e5008b19023eb10f49d6300095f69cbd9ab63841c3483c65a4528faa6a9b9ba9",
+    "replacements": [
+      {
+        "before": "        Object.defineProperty(this, \"nackCount\", {",
+        "after": "        this.retransmissionsSuppressed = 0;\n        Object.defineProperty(this, \"nackCount\", {"
+      },
+      {
+        "before": "                                    if (packet) {\n                                        if (this.rtxPayloadType",
+        "after": "                                    if (packet) {\n                                        const rtxOverhead = this.rtxPayloadType === undefined ? 0 : 2;\n                                        if (this.allowRetransmission && !this.allowRetransmission(packet.payload.length + packet.header.serializeSize + rtxOverhead)) {\n                                            this.retransmissionsSuppressed++;\n                                            return;\n                                        }\n                                        if (this.rtxPayloadType"
+      },
+      {
+        "before": "            nackCount: this.nackCount || undefined,",
+        "after": "            nackCount: this.nackCount || undefined,\n            retransmissionsSuppressed: this.retransmissionsSuppressed || undefined,"
+      }
+    ]
+  },
+  {
+    "file": "lib/webrtc/src/media/rtpSender.d.ts",
+    "reason": "Allow the bridge to bound cached RTP video repair before sending, without affecting original RTP or other RTCP feedback.",
+    "beforeSha256": "31aa610335ae8516094e2cf763e4fd1f1e525f858564cc0837a7ac2b2913ae4c",
+    "afterSha256": "515a91d22d6baf668ed60c8407f11fa6806f0dcb9224bc6377659feaf12ab6e6",
+    "replacements": [
+      {
+        "before": "    private retransmittedBytesSent;",
+        "after": "    private retransmittedBytesSent;\n    private retransmissionsSuppressed;\n    allowRetransmission?: (rtpBytes: number) => boolean;"
+      }
+    ]
+  },
+  {
+    "file": "lib/webrtc/src/media/stats.d.ts",
+    "reason": "Allow the bridge to bound cached RTP video repair before sending, without affecting original RTP or other RTCP feedback.",
+    "beforeSha256": "391687d3137f7d2f5a1e08653f041e198b3e5e11d1b388455e06b95322285e4b",
+    "afterSha256": "293bb3a44fd75bae6462a422b3b2cd6ec28175ec38c24b90106d48017495d2ee",
+    "replacements": [
+      {
+        "before": "    retransmittedBytesSent?: number;",
+        "after": "    retransmittedBytesSent?: number;\n    retransmissionsSuppressed?: number;"
+      }
+    ]
   }
 ]

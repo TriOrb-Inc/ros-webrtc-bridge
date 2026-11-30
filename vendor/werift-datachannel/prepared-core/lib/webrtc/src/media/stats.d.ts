@@ -95,6 +95,7 @@ export interface RTCOutboundRtpStreamStats extends RTCSentRtpStreamStats {
     headerBytesSent?: number;
     retransmittedPacketsSent?: number;
     retransmittedBytesSent?: number;
+    retransmissionsSuppressed?: number;
     rtxSsrc?: number;
     targetBitrate?: number;
     totalEncodedBytesTarget?: number;

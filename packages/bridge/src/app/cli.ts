@@ -11,6 +11,7 @@ import { withStandaloneParameterSets } from '../media/packetization.js';
 import type { MediaSourceFactory, WorkerPort, WorkerProcess } from '../media/types.js';
 import type { MediaTrack, Peer, VideoSlot } from '../transport/types.js';
 import { newerRtcpSequence, videoFeedback } from '../transport/video-feedback.js';
+import { retransmissionBudget } from '../transport/retransmission-budget.js';
 import { startApp } from './runtime.js';
 import { inspectConfig } from './registry.js';
 
@@ -30,12 +31,15 @@ export interface MediaTransport {
  *
  * @param transport Werift media constructors.
  * @param peer PeerConnection being answered, before the offer is applied.
+ * @param allowRetransmission Optional repair allowance shared by this peer’s video senders.
  * @returns A slot the media plane writes complete RTP packets into.
  */
 export function videoSlot(transport: MediaTransport, peer: Peer,
-  offered: { readonly payloadType: number; readonly profileLevelId: string }): VideoSlot {
+  offered: { readonly payloadType: number; readonly profileLevelId: string },
+  allowRetransmission?: (rtpBytes: number) => boolean): VideoSlot {
   const track = new transport.MediaStreamTrack({ kind: 'video' });
   const transceiver = peer.addTransceiver!(track, { direction: 'sendonly' });
+  if (allowRetransmission) transceiver.sender.allowRetransmission = allowRetransmission;
   return {
     // The mid is assigned during negotiation, so it is read when answering, not when created.
     get mid(): string { return transceiver.mid ?? ''; },
@@ -260,6 +264,10 @@ export async function launch(env: NodeJS.ProcessEnv, loader: typeof loadModule =
     }
   }
   const peerOptions = iceOptions(env);
+  const repairKbps = env.BRIDGE_VIDEO_RTP_RETRANSMIT_KBPS;
+  const repairs = repairKbps === undefined ? undefined : numberOption(repairKbps, 0);
+  if (repairs !== undefined && repairs > 400) throw new Error('invalid_video_rtp_retransmit_budget');
+  const repairBudget = repairs === undefined ? undefined : retransmissionBudget(repairs, () => performance.now());
   const settings = { credential, configSource, maxConfigBytes, subscribeTopics, publishScopes, videoScopes,
     timeoutMs: numberOption(env.BRIDGE_NEGOTIATION_TIMEOUT_MS, 30000), maxSdpBytes: numberOption(env.BRIDGE_MAX_SDP_BYTES, 262144),
     requestTimeoutMs: numberOption(env.BRIDGE_REQUEST_TIMEOUT_MS, 10000), routerLimits: {
@@ -282,7 +290,7 @@ export async function launch(env: NodeJS.ProcessEnv, loader: typeof loadModule =
       ...peerOptions, maxMessageSize: maxMessageBytes, codecs: { video: [transport.useH264({})] },
     }),
     videoBackends,
-    makeVideoSlot: (peer, offered) => videoSlot(transport, peer, offered),
+    makeVideoSlot: (peer, offered) => videoSlot(transport, peer, offered, repairBudget?.(peer)),
     listen: handler => listenHttps(key, cert, host, port, handler),
     clock: () => performance.now(), onError,
   });

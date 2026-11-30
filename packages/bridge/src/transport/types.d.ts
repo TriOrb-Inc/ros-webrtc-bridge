@@ -33,6 +33,7 @@ export interface RtpTransceiver {
     readonly onPictureLossIndication: Signal<[]>;
     readonly ssrc?: number;
     readonly onRtcp?: Signal<[RtcpFeedback]>;
+    allowRetransmission?: (rtpBytes: number) => boolean;
   };
 }
 

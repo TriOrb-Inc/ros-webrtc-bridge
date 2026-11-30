@@ -63,6 +63,8 @@ export declare class RTCRtpSender {
     private roundTripTimeMeasurements;
     private retransmittedPacketsSent;
     private retransmittedBytesSent;
+    private retransmissionsSuppressed;
+    allowRetransmission?: (rtpBytes: number) => boolean;
     private nackCount;
     private pliCount;
     private firCount;

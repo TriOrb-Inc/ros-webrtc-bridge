@@ -123,6 +123,18 @@
     {
       "file": "lib/sctp/src/sctp.d.ts",
       "afterSha256": "c1afd5afa11f004113d8cdfff91451f40e77a947c8c02d85ff7f3d309ab95f1d"
+    },
+    {
+      "file": "lib/webrtc/src/media/rtpSender.js",
+      "afterSha256": "e5008b19023eb10f49d6300095f69cbd9ab63841c3483c65a4528faa6a9b9ba9"
+    },
+    {
+      "file": "lib/webrtc/src/media/rtpSender.d.ts",
+      "afterSha256": "515a91d22d6baf668ed60c8407f11fa6806f0dcb9224bc6377659feaf12ab6e6"
+    },
+    {
+      "file": "lib/webrtc/src/media/stats.d.ts",
+      "afterSha256": "293bb3a44fd75bae6462a422b3b2cd6ec28175ec38c24b90106d48017495d2ee"
     }
   ],
   "files": {
@@ -394,14 +406,14 @@
     "lib/webrtc/src/media/router.js": "d28d0b2b401161b703d5217a7ac37d7ddb89ed8dd61088fa94a31159665b3194",
     "lib/webrtc/src/media/rtpReceiver.d.ts": "d59a7b96f5ecc4deb6321f5b05465386a615b197f7091e07b3937971eb607cc6",
     "lib/webrtc/src/media/rtpReceiver.js": "8fc4f8d4f94ca1fc4166568430f0f7a1b8bef832e28d2f4cdc95a56e8a81b5e7",
-    "lib/webrtc/src/media/rtpSender.d.ts": "31aa610335ae8516094e2cf763e4fd1f1e525f858564cc0837a7ac2b2913ae4c",
-    "lib/webrtc/src/media/rtpSender.js": "d5bd4c115f815b43868dce376ed0f6648f2a1b29b90da463a16319b836b8035d",
+    "lib/webrtc/src/media/rtpSender.d.ts": "515a91d22d6baf668ed60c8407f11fa6806f0dcb9224bc6377659feaf12ab6e6",
+    "lib/webrtc/src/media/rtpSender.js": "e5008b19023eb10f49d6300095f69cbd9ab63841c3483c65a4528faa6a9b9ba9",
     "lib/webrtc/src/media/rtpTransceiver.d.ts": "a488dc3e2ab329b1472dcf01d6260fd38dd9da64d9bbfe23dfd73a1ca5926d47",
     "lib/webrtc/src/media/rtpTransceiver.js": "41aa85fe1fd01c06b2d8ec4f76c41432e780837c1b732c6f746f801661e3efa5",
     "lib/webrtc/src/media/sender/cumulativeResult.js": "662980c38ea46f84badbaa37d96cb46b90a009461df62cd729b363439c3ef25b",
     "lib/webrtc/src/media/sender/senderBWE.d.ts": "c76f5fb23221a148df83d18571fc7cec1853cd11dbd53a5599ded30c6ca55625",
     "lib/webrtc/src/media/sender/senderBWE.js": "9c75bc4595907a4506f04a55b1768ae3bd9dddb753530c17083664a245af66ba",
-    "lib/webrtc/src/media/stats.d.ts": "391687d3137f7d2f5a1e08653f041e198b3e5e11d1b388455e06b95322285e4b",
+    "lib/webrtc/src/media/stats.d.ts": "293bb3a44fd75bae6462a422b3b2cd6ec28175ec38c24b90106d48017495d2ee",
     "lib/webrtc/src/media/stats.js": "aeb5a58294bcadd62cd93b7244246f93b47f383fb39f0b43b75d830ddcf5d2d4",
     "lib/webrtc/src/media/track.d.ts": "f687c232e38ab6ed185e4169e7258332b9e4419c15e29ea62d5ba5d6f566aef4",
     "lib/webrtc/src/media/track.js": "ed648a23fc5b82bf1dc3231b8b0a43a035bdf664691b5ca541229b6427e0e1dd",

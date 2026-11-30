@@ -247,6 +247,7 @@ class RTCRtpSender {
             writable: true,
             value: 0
         });
+        this.retransmissionsSuppressed = 0;
         Object.defineProperty(this, "nackCount", {
             enumerable: true,
             configurable: true,
@@ -667,6 +668,11 @@ class RTCRtpSender {
                                         packet = undefined;
                                     }
                                     if (packet) {
+                                        const rtxOverhead = this.rtxPayloadType === undefined ? 0 : 2;
+                                        if (this.allowRetransmission && !this.allowRetransmission(packet.payload.length + packet.header.serializeSize + rtxOverhead)) {
+                                            this.retransmissionsSuppressed++;
+                                            return;
+                                        }
                                         if (this.rtxPayloadType != undefined) {
                                             packet = (0, rtp_1.wrapRtx)(packet, this.rtxPayloadType, this.rtxSequenceNumber, this.rtxSsrc);
                                             this.rtxSequenceNumber = (0, common_1.uint16Add)(this.rtxSequenceNumber, 1);
@@ -760,6 +766,7 @@ class RTCRtpSender {
                 ? this.remoteInboundRtpStatsId
                 : undefined,
             nackCount: this.nackCount || undefined,
+            retransmissionsSuppressed: this.retransmissionsSuppressed || undefined,
             pliCount: this.pliCount || undefined,
             firCount: this.firCount || undefined,
         };

@@ -21,6 +21,7 @@ After ament/colcon installation, `ros2 run ros_webrtc_bridge ros_webrtc_bridge` 
 | `BRIDGE_VIDEO_SCOPES` | Empty | Comma-separated allowed `video_tracks.*.access.subscribe_scope` values |
 | `BRIDGE_VIDEO_FIXTURE` | Unset | Path to the RTP recording replayed by the `fixture` backend; required when a track selects it |
 | `BRIDGE_VIDEO_WORKER` | Installed `worker/media_worker.py` | Media worker program for the GStreamer backends. The launcher names the installed copy; set this only to substitute another implementation of the [worker contract](../../../../worker/README.md) |
+| `BRIDGE_VIDEO_RTP_RETRANSMIT_KBPS` | Unset | Bound cached RTP video repairs across all tracks of each peer. Positive integer in kbps, up to 400. The allowance charges RTP bytes plus 48 bytes of estimated packet overhead and refills up to a 3100-byte burst. |
 | `BRIDGE_VIDEO_RTP_PACING_KBPS` | Unset | Opt in to a per-track RTP video pacing rate, in kbps, using packet bytes plus 48 bytes of estimated per-packet overhead. Maximum 400. |
 | `BRIDGE_VIDEO_RTP_MAX_QUEUE_MS` | `400` | When pacing is enabled, cap the estimated remaining video serialization time, including the new frame. Maximum 1000. |
 | `BRIDGE_VIDEO_RTP_PARAMETER_SETS` | `unchanged` | Set to `standalone` to send leading H.264 SPS/PPS in separate RTP packets while leaving subsequent NAL units aggregated. Applies to live and fixture backends. |

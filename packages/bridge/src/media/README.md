@@ -88,6 +88,12 @@ Set `BRIDGE_VIDEO_RTP_PARAMETER_SETS=standalone` to isolate leading SPS/PPS from
 
 Optional RTP pacing limits the rate of initial video sends for each source. It admits complete access units using the remaining serialization budget and spaces accepted RTP packets across the event loop. When a unit exceeds the budget, the source skips it and dependent frames until a marked unit containing SPS, PPS, and IDR fits. Use a budget that accommodates a complete IDR and a video rate below the measured link capacity to leave room for commands, feedback and retransmissions. Frame delivery can be delayed or interrupted by the queue policy. Recovery after a sender-side discard waits for the next periodic keyframe or an independently requested keyframe. Multiple tracks and viewers increase total link demand.
 
+The optional transport repair budget limits RTP packets retransmitted in response
+to NACK. It shares a byte allowance across each peer’s video tracks and accounts for
+repeated requests independently. When the allowance is exhausted, the sender skips
+that repair and continues handling PLI and other RTCP feedback. Original RTP retains
+its existing pacing policy. This limit does not cap the link’s aggregate traffic.
+
 ## Adaptive target bitrate
 
 For a live encoder, add `adaptive: { min_bitrate: 64000 }` to its `encoder` section. The

@@ -19,7 +19,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { MediaStreamTrack, RTCPeerConnection, useH264 } from './.runtime/lib/webrtc/src/index.js';
+import { GenericNack, MediaStreamTrack, RTCPeerConnection, RtcpTransportLayerFeedback, RTCRtpSender,
+  RtpHeader, RtpPacket, useH264 } from './.runtime/lib/webrtc/src/index.js';
 
 // Local host candidates only; no external STUN/TURN service is required.
 const options = { iceServers: [], iceUseIpv6: false, iceAdditionalHostAddresses: ['127.0.0.1'] };
@@ -52,6 +53,27 @@ function parse(recording) {
   }
   return frames;
 }
+
+// Exercise the actual Werift repair dispatch with a populated retransmit cache.
+const repairSender = new RTCRtpSender('video');
+const repaired = [];
+repairSender.dtlsTransport = { sendRtp: async (payload, header) => { repaired.push({ payload, header }); } };
+const header = new RtpHeader({ sequenceNumber: 7 });
+const payload = Buffer.from([1, 2, 3]);
+repairSender.rtpCache[7] = new RtpPacket(header, payload);
+const nack = new RtcpTransportLayerFeedback({ feedback: new GenericNack({ lost: [7] }) });
+repairSender.handleRtcpPacket(nack);
+assert.equal(repaired.length, 1, 'an unset repair policy preserves retransmissions');
+repairSender.allowRetransmission = bytes => {
+  assert.equal(bytes, payload.length + header.serializeSize);
+  return false;
+};
+repairSender.handleRtcpPacket(nack);
+assert.equal(repaired.length, 1, 'a rejected retry is never handed to DTLS');
+const repairStats = repairSender.collectStats(0).find(entry => entry.type === 'outbound-rtp');
+assert.equal(repairStats.nackCount, 2);
+assert.equal(repairStats.retransmittedPacketsSent, 1);
+assert.equal(repairStats.retransmissionsSuppressed, 1);
 
 const sender = new RTCPeerConnection({ ...options, codecs: { video: [useH264()] } });
 const receiver = new RTCPeerConnection({ ...options, codecs: { video: [useH264()] } });
