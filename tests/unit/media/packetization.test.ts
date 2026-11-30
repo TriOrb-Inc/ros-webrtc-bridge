@@ -64,6 +64,7 @@ test('leaves FU-A, unmodified aggregates and malformed packets byte-for-byte int
 test('a shared source numbers emitted packets continuously and preserves the marker', async () => {
   const time = clockwork();
   const output = viewer();
+  let keyframeRequests = 0;
   const source = new VideoSource({
     binding: binding(), settings: videoConfig().settings,
     create: withStandaloneParameterSets(() => ({
@@ -74,7 +75,7 @@ test('a shared source numbers emitted packets continuously and preserves the mar
         next.writeUInt32BE(3042, 4);
         sink(next);
       },
-      requestKeyframe() {},
+      requestKeyframe() { keyframeRequests++; },
       async stop() {},
     })),
     ...time, onError() {},
@@ -85,5 +86,7 @@ test('a shared source numbers emitted packets continuously and preserves the mar
   assert.deepEqual(output.packets.map(next => next.readUInt16BE(2)), [0, 1, 2, 3]);
   assert.deepEqual(output.packets.map(next => next[1] >> 7), [0, 0, 1, 1]);
   assert.equal(output.packets[3].readUInt32BE(4) - output.packets[2].readUInt32BE(4), 3000);
+  source.requestKeyframe();
+  assert.equal(keyframeRequests, 1);
   await source.close();
 });

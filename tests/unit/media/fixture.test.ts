@@ -154,3 +154,9 @@ test('rejects incomplete STAP-A recordings before playback', async () => {
     await assert.rejects(p.source.probe(), error);
   }
 });
+
+test('rejects an RTP packet with a truncated extension', async () => {
+  const invalid = packet(0, 7);
+  invalid[0] |= 0x10;
+  await assert.rejects(player(framed(invalid)).source.probe(), /invalid RTP header/);
+});
