@@ -36,6 +36,8 @@ const cleanMs = integer('ADAPTIVE_CLEAN_MS', 12000);
 const weakMs = integer('ADAPTIVE_WEAK_MS', 30000);
 const recoveryMs = integer('ADAPTIVE_RECOVERY_MS', 45000);
 const minimumFps = process.env.ADAPTIVE_MIN_FRAMERATE ? integer('ADAPTIVE_MIN_FRAMERATE', 5) : undefined;
+const framerateCurve = process.env.ADAPTIVE_FRAMERATE_CURVE;
+assert(!framerateCurve || ['linear', 'proportional'].includes(framerateCurve), 'Invalid framerate curve');
 const treatments = (process.env.ADAPTIVE_TREATMENTS ?? 'fixed,adaptive').split(',');
 assert(treatments.length > 0 && new Set(treatments).size === treatments.length &&
   treatments.every(value => ['fixed', 'adaptive'].includes(value)), 'Invalid treatment selection');
@@ -44,10 +46,10 @@ const remoteDirectory = '/tmp/adaptive-runtime-' + runId;
 const directory = resolve('.runtime', 'adaptive-host-' + runId);
 await mkdir(directory, { recursive: true });
 const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
-async function ssh(host, command) {
+async function ssh(host, command, timeout = 120000) {
   const run = () => execute('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=7',
     '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2', host, command],
-    { timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
+    { timeout, maxBuffer: 16 * 1024 * 1024 });
   try { return (await run()).stdout.trim(); }
   catch (error) {
     // A failed TCP connection has not executed the remote command, so this retry is safe for mutations too.
@@ -73,6 +75,23 @@ async function upload(host, name, data) {
 }
 async function persist(name, value) {
   await writeFile(join(directory, name), JSON.stringify(value, null, 2));
+}
+async function observeClock(host) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const before = Date.now();
+      const remote = Number(await ssh(host, 'date +%s%3N', 15000));
+      const after = Date.now();
+      const sample = { offsetMs: remote - (before + after) / 2,
+        uncertaintyMs: (after - before) / 2, before, after, remote };
+      assert(Number.isFinite(remote) && sample.uncertaintyMs < 2000, 'Clock observation too uncertain');
+      return sample;
+    } catch (error) {
+      if (attempt) throw error;
+      // Clock reads are read-only; one bounded retry cannot repeat a mutation.
+      console.warn('Retrying one failed read-only clock observation');
+    }
+  }
 }
 const credential = randomBytes(32).toString('hex');
 const common = {
@@ -115,16 +134,11 @@ try {
   await persist('conditions.json', { source: 'FFmpeg testsrc2 raw RGB, live ROS Image publication',
     width, height, fps, bitrate, minimum, weakKbps, warmupMs, cleanMs, weakMs, recoveryMs,
     bridgeImage, browserImage, backend,
-    minimumFps, shapingDirection, commandHz: 10,
+    minimumFps, framerateCurve, shapingDirection, commandHz: 10,
     feedback: 'native RTCP only; application topic messages carry command echo, not rate feedback' });
   const clocks = {};
   for (const [role, host] of [['source', sourceHost], ['browser', browserHost]]) {
-    const before = Date.now();
-    const remote = Number(await ssh(host, 'date +%s%3N'));
-    const after = Date.now();
-    clocks[role] = { offsetMs: remote - (before + after) / 2,
-      uncertaintyMs: (after - before) / 2, before, after, remote };
-    assert(clocks[role].uncertaintyMs < 2000, 'Clock observation too uncertain');
+    clocks[role] = await observeClock(host);
   }
   await persist('clock-observations.json', clocks);
   const phaseNow = () => Date.now() + clocks.browser.offsetMs;
@@ -135,6 +149,7 @@ try {
     const config = structuredClone(common);
     if (adaptive) config.video_tracks.front.encoder.adaptive = { min_bitrate: minimum };
     if (adaptive && minimumFps) config.video_tracks.front.encoder.adaptive.min_framerate = minimumFps;
+    if (adaptive && framerateCurve) config.video_tracks.front.encoder.adaptive.framerate_curve = framerateCurve;
     await upload(sourceHost, 'config.json', JSON.stringify(config));
     await persist(treatment + '-config.json', config);
     const bootstrap = 'source /opt/ros/jazzy/setup.bash; ' +
@@ -211,6 +226,11 @@ try {
     await persist(treatment + '-phases.json', phases);
     // All end-phase commands must have an equal, complete one-second observation horizon.
     await delay(1100);
+    await ssh(sourceHost, 'docker exec ' + bridge + ' bash -lc ' +
+      quote('kill -USR1 "$(cat /tmp/adaptive-source.pid)"'));
+    await delay(100);
+    await writeFile(join(directory, treatment + '-ros-receipts.json'),
+      await ssh(sourceHost, 'docker exec ' + bridge + ' cat /tmp/adaptive-ros-receipts.json'));
     await writeFile(join(directory, treatment + '-weak-qdisc.txt'), qdisc);
     await writeFile(join(directory, treatment + '-weak-up-qdisc.txt'), upQdisc);
     for (const [label, name] of [['healthy', healthy], ['weak', weak]]) {
@@ -231,6 +251,12 @@ try {
     }
     console.log(treatment + ' complete ' + directory);
   }
+  const endClocks = {};
+  for (const [role, host] of [['source', sourceHost], ['browser', browserHost]]) {
+    try { endClocks[role] = await observeClock(host); }
+    catch (error) { endClocks[role] = { error: String(error), supplementalOnly: true }; }
+  }
+  await persist('clock-end-observations.json', endClocks);
 } finally {
   for (const [host, name] of owned.reverse()) {
     try {

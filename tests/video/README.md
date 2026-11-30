@@ -157,6 +157,7 @@ Clock observations bound phase alignment, with two-second edge trimming for comp
 | `ADAPTIVE_WARMUP_MS` | `5000` | Warmup before the clean phase |
 | `ADAPTIVE_CLEAN_MS`, `ADAPTIVE_WEAK_MS`, `ADAPTIVE_RECOVERY_MS` | `12000`, `30000`, `45000` | Requested phase durations; actual boundaries include setup/removal overhead and are recorded |
 | `ADAPTIVE_MIN_FRAMERATE` | unset | Optional adaptive encoder admission-rate floor; omit for the bitrate-only reference |
+| `ADAPTIVE_FRAMERATE_CURVE` | unset | Optional `linear` or `proportional` frame admission curve; unset preserves the production default |
 | `ADAPTIVE_TREATMENTS` | `fixed,adaptive` | Run both arms, or select one arm for a bounded follow-up |
 
 For NVENC, use `ADAPTIVE_BACKEND=l4t_v4l2`. The harness reuses `hardwareArgs()` from
@@ -290,3 +291,73 @@ overall analyzer fails the fixed arm's lost-viewer checks; the adaptive feature 
 The initial fixed/frame-admission collection predates the explicit 1.1 s final wait; the command
 analyzer reports two healthy fixed-recovery commands as right-censored for its one-second
 metric. Weak-path one-second cohorts are complete. All newer captures apply the final wait.
+
+### Bounded recovery comparison
+
+A fresh proportional baseline and a linear-curve candidate (`01e05a1`) used the same two-host
+400 kbit/s symmetric, 30 s impairment / 45 s recovery, 10 Hz command workload above. Only the
+admission curve changed; RTCP-controlled bitrate targets and limits were unchanged, with no bandwidth probes
+or application rate feedback. The candidate linearly maps accepted bitrate from the 64 kbit/s
+floor to the 1.2 Mbit/s ceiling onto 5–30 fps admission.
+
+| Run | Recovery display above 5 fps, three consecutive samples | Above 10 fps by 45 s | Last-eight-second displayed fps | Weak commands ≤100 ms / sent | Weak commands missing at 1 s |
+| --- | --- | --- | --- | --- | --- |
+| Fresh proportional baseline | not reached | no | 4.15 | 34 / 309 | 259 |
+| Linear candidate, first run | 7.63 s | no | 7.98 | 181 / 309 | 110 |
+| Linear candidate, confirmation | 38.68 s | no | 6.14 | 70 / 309 | 219 |
+
+Three consecutive roughly one-second samples span about two seconds; this check rejects a
+single fast interval and is not proof of long-term stability. Recovery intervals must start
+after queue removal. The first candidate's full weak-phase display gap still reached 2.132 s
+(baseline 2.134 s); recovery maximum gaps were 501 ms and 600 ms respectively. The baseline
+remained at 5 fps nominal admission; the first candidate ended at 7–8 fps and a 155–188 kbit/s
+target. Neither restored the original 30 fps within the measured recovery window.
+
+Transient deadlines remain a limitation. In the first six seconds of impairment, the baseline
+missed the one-second echo deadline for 60/60 commands and the first candidate for 59/60.
+After six seconds, including the release handover, those counts were 199/249 and 51/249.
+Both runs echoed all 450 recovery commands within 100 ms. Performance varied materially
+between baseline runs, so these observations are not a failure-probability estimate.
+
+```sh
+ADAPTIVE_FRAMERATE_CURVE=linear ADAPTIVE_MIN_FRAMERATE=5 ADAPTIVE_MIN_BITRATE=64000 \
+  ADAPTIVE_DIRECTION=both ADAPTIVE_TREATMENTS=adaptive node tests/video/adaptive-host.mjs
+node tests/video/adaptive-recovery-analyze.mjs .runtime/adaptive-host-<run-id>
+node tests/video/adaptive-receipt-analyze.mjs .runtime/adaptive-host-<run-id> adaptive
+```
+
+Candidate captures add ID-keyed ROS receipt epochs and monotonic timestamps. The callback
+accumulates in memory and drains only after measurement; echo data and QoS stay identical.
+For the first candidate, all 309 weak commands reached ROS within one second after accounting
+for a ±338 ms host-clock alignment bound. Of 110 echo RTTs over one second, at least 100 had
+more than one second of delay after ROS receipt. This distinguishes post-ROS response delay
+without claiming precise sub-100-ms one-way latency. `adaptive-receipt-analyze.mjs` reports the
+clock bounds and causal checks, assuming relative host clocks stay stable through the run;
+browser RTT itself uses one monotonic clock and needs no cross-host synchronization.
+
+An additional **unshipped** FPS-only probation experiment (`61b6dacc`, local experimental
+branch) was evaluated twice without retuning. Its retention gate was fixed before the runs:
+both runs had to display more than 10 fps for three consecutive post-release samples within
+45 s, keep the whole impairment display gap at most 3 s with no failed connection, and keep
+100 ms / one-second command deadline fractions within the observed linear range (at least
+70/309 timely at 100 ms, at most 219/309 missing at one second). Adequate 10 Hz offered load
+and complete deadline observation were also required.
+
+| Unshipped experiment | Recovery tail displayed fps | Sustained >10 fps by 45 s | Weak ≤100 ms / sent | Weak missing at 1 s | Whole weak maximum display gap |
+| --- | --- | --- | --- | --- | --- |
+| Run 1 | 8.48 | no | 288 / 309 | 0 | 267 ms |
+| Run 2 | 7.65 | no | 160 / 308 | 132 | 1.867 s |
+
+Both runs failed the FPS gate and passed the other gates. Both returned all impairment
+commands eventually and all 450 recovery commands within 100 ms. The first run briefly
+exceeded 10 displayed fps, but not for three consecutive samples. Recovery bitrate targets
+never decreased; nominal admission decreased once in run 1 and never in run 2. These limited
+observations do not establish long-term stability. The experiment is not retained in the
+published runtime or normal harness configuration; an exact replay harness bundle and raw
+captures are retained with the local experimental worktree. The measured linear option
+remains available, with its recovery variability and quality limits above.
+
+One failed setup was retained separately: a read-only SSH clock query hung before any trial
+container or measurement. The verified query process was stopped and the same candidate
+restarted. Clock reads now have a 15 s deadline and one read-only retry; post-measurement
+clock observations are supplemental and cannot change a completed trial's media or commands.

@@ -8,6 +8,9 @@ for (const arm of ['fixed', 'adaptive']) {
   let phases;
   try { phases = await read(arm + '-phases.json'); } catch { continue; }
   result[arm] = {};
+  let rosReceipts;
+  try { rosReceipts = new Set((await read(arm + '-ros-receipts.json')).map(r => r.id)); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
   for (const peer of ['healthy', 'weak']) {
     const records = (await readFile(join(root, `${arm}-${peer}-commands.jsonl`), 'utf8'))
       .trim().split(/\r?\n/).map(JSON.parse);
@@ -22,6 +25,9 @@ for (const arm of ['fixed', 'adaptive']) {
       return [phase.phase, { durationMs: phases[index + 1].epochMs - phase.epochMs,
         nominal10HzSends: Math.floor((phases[index + 1].epochMs - phase.epochMs) / 100),
         sent: cohort.length, sendErrors: records.filter(record => record.event === 'send_error' && record.sentEpochMs >= phase.epochMs && record.sentEpochMs < phases[index + 1].epochMs).length,
+        ...(rosReceipts ? { receivedByRos: cohort.filter(record => rosReceipts.has(record.id)).length,
+          receivedByRosWithoutEcho: cohort.filter(record => rosReceipts.has(record.id) && !acks.has(record.id)).length,
+          notReceivedByRos: cohort.filter(record => !rosReceipts.has(record.id)).length } : {}),
         echoed: rtts.length, missingAtCapture: cohort.length - rtts.length,
         within100ms: rtts.filter(rtt => rtt <= 100).length, over100ms: rtts.filter(rtt => rtt > 100).length,
         observedFor1s: complete1s.length, censoredAt1s: cohort.length - complete1s.length,

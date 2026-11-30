@@ -1,5 +1,8 @@
 """Replay detailed RGB frames through a real, localhost-scoped ROS 2 Image publisher."""
 import os
+import json
+import signal
+import time
 from pathlib import Path
 import rclpy
 from rclpy.node import Node
@@ -19,8 +22,25 @@ publisher = node.create_publisher(Image, '/adaptive/image_raw',
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
 index = 0
 ack_publisher = node.create_publisher(String, '/adaptive/ack', 100)
+receipts = []
+Path('/tmp/adaptive-source.pid').write_text(str(os.getpid()))
+def drain_receipts(*_):
+    temporary = Path('/tmp/adaptive-ros-receipts.tmp')
+    temporary.write_text(json.dumps(receipts))
+    temporary.replace('/tmp/adaptive-ros-receipts.json')
+
+
+signal.signal(signal.SIGUSR1, drain_receipts)
+
+
+def echo(message):
+    receipts.append({'id': message.data, 'receivedEpochMs': time.time_ns() / 1000000,
+                     'receivedMonoNs': time.monotonic_ns()})
+    ack_publisher.publish(message)
+
+
 command_subscription = node.create_subscription(String, '/adaptive/command',
-    lambda message: ack_publisher.publish(message), 100)
+    echo, 100)
 
 def publish():
     global index
