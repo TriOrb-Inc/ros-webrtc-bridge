@@ -124,3 +124,6 @@ total link bandwidth across tracks or viewers and does not alter DataChannel sch
 the optional fixed RTP pacing cap. Encoder output can differ from its target, especially
 during scene changes and IDRs. Internal diagnostics expose the target, accepted report counts,
 and the worker's latest actual bitrate property and cumulative packet bytes when available.
+After the first controller tick, adaptiveFeedback records the lowest fresh single-stream
+REMB, highest fresh loss fraction, and the latest rate decision or reason for holding.
+The worker's bitrate property is a target. Compare packet-byte deltas to quantify actual output.

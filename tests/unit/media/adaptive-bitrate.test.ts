@@ -207,3 +207,26 @@ test('a pending high-loss sample resets recovery at the floor despite a later he
   assert.equal(controller.tick(5000), undefined);
   assert.equal(controller.tick(8000), 80000);
 });
+
+test('diagnostics distinguish a fresh low REMB cap from losses during a rate hold', () => {
+  const controller = new AdaptiveBitrate<string>(150000, 1200000);
+  controller.add('healthy', 0);
+  controller.add('weak', 0);
+  controller.observe('healthy', bandwidth(1500000), 0);
+  controller.observe('healthy', loss(1, 0), 0);
+  controller.observe('weak', bandwidth(175000), 0);
+  controller.observe('weak', loss(2, 0), 0);
+  assert.equal(controller.tick(500), 150000);
+  assert.equal(controller.tick(1000), undefined);
+  assert.deepEqual(controller.feedbackDiagnostics, {
+    freshViewers: 2, lowestRembBps: 175000, highestLossFraction: 0, activeHighLoss: false, recovery: 'budget',
+  });
+
+  controller.observe('weak', loss(3, 0.20), 1500);
+  assert.equal(controller.tick(1500), undefined);
+  assert.deepEqual(controller.feedbackDiagnostics, {
+    freshViewers: 2, lowestRembBps: 175000, highestLossFraction: 0.2, activeHighLoss: true, recovery: 'loss',
+  });
+  controller.reset();
+  assert.equal(controller.feedbackDiagnostics, undefined);
+});
