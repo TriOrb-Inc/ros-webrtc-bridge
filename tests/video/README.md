@@ -292,72 +292,49 @@ The initial fixed/frame-admission collection predates the explicit 1.1 s final w
 analyzer reports two healthy fixed-recovery commands as right-censored for its one-second
 metric. Weak-path one-second cohorts are complete. All newer captures apply the final wait.
 
-### Bounded recovery comparison
+### Frame-rate recovery after the cap is removed
 
-A fresh proportional baseline and a linear-curve candidate (`01e05a1`) used the same two-host
-400 kbit/s symmetric, 30 s impairment / 45 s recovery, 10 Hz command workload above. Only the
-admission curve changed; RTCP-controlled bitrate targets and limits were unchanged, with no bandwidth probes
-or application rate feedback. The candidate linearly maps accepted bitrate from the 64 kbit/s
-floor to the 1.2 Mbit/s ceiling onto 5–30 fps admission.
+Two Chromium viewers shared a Jetson Orin NX H.264 encoder at 640×480 and 30 fps.
+One viewer had a 400 kbit/s cap in each direction for 30 s, followed by 45 s of recovery.
+Both sent 10 commands/s. The adaptive range was 64–1,200 kbit/s and 5–30 fps.
+The linear curve increases frame admission as the accepted bitrate rises from its floor.
+Both curves use the same receiver feedback and bitrate limits.
 
-| Run | Recovery display above 5 fps, three consecutive samples | Above 10 fps by 45 s | Last-eight-second displayed fps | Weak commands ≤100 ms / sent | Weak commands missing at 1 s |
-| --- | --- | --- | --- | --- | --- |
-| Fresh proportional baseline | not reached | no | 4.15 | 34 / 309 | 259 |
-| Linear candidate, first run | 7.63 s | no | 7.98 | 181 / 309 | 110 |
-| Linear candidate, confirmation | 38.68 s | no | 6.14 | 70 / 309 | 219 |
+| Curve and run | Time to sustained display above 5 fps after release | Recovery tail display (fps) | Impairment echoes within 100 ms / sent | No echo within 1 s |
+| --- | ---: | ---: | ---: | ---: |
+| Proportional 1 | >45 s | 4.82 | 253/309 | 37 |
+| Proportional 2 | >45 s | 4.15 | 34/309 | 259 |
+| Linear 1 | 7.63 s | 7.98 | 181/309 | 110 |
+| Linear 2 | 38.68 s | 6.14 | 70/309 | 219 |
 
-Three consecutive roughly one-second samples span about two seconds; this check rejects a
-single fast interval and is not proof of long-term stability. Recovery intervals must start
-after queue removal. The first candidate's full weak-phase display gap still reached 2.132 s
-(baseline 2.134 s); recovery maximum gaps were 501 ms and 600 ms respectively. The baseline
-remained at 5 fps nominal admission; the first candidate ended at 7–8 fps and a 155–188 kbit/s
-target. Neither restored the original 30 fps within the measured recovery window.
+Display rates are from the constrained browser. Sustained recovery requires three consecutive
+roughly one-second intervals entirely after cap removal. The tail rate uses the window from
+8 s to 1 s before the end. Neither curve sustained 10 fps within 45 s. Command deadlines
+varied substantially between repetitions of both curves.
 
-Transient deadlines remain a limitation. In the first six seconds of impairment, the baseline
-missed the one-second echo deadline for 60/60 commands and the first candidate for 59/60.
-After six seconds, including the release handover, those counts were 199/249 and 51/249.
-Both runs echoed all 450 recovery commands within 100 ms. Performance varied materially
-between baseline runs, so these observations are not a failure-probability estimate.
+The linear runs recorded command IDs at the ROS subscriber before publishing the echo.
+It received 309/309 and 304/309 impairment commands. All recorded arrivals fell within 1 s
+of browser send, allowing for the measured host-clock uncertainty and assuming stable clocks.
+Of the 110 and 211 returned echoes with RTT above 1 s, respectively, at least 100 and 201 spent
+over 1 s after the ROS callback. Both recovery cohorts returned 450/450 within 100 ms.
+Browser RTT uses a single monotonic clock. ROS receipt measures arrival at the test subscriber.
+
+A separate experimental controller temporarily increased frame admission when feedback indicated
+headroom. In two trials the recovery tail reached 8.48 and 7.65 displayed fps. Neither trial
+met its predeclared three-interval threshold above 10 fps within 45 s. During impairment,
+288/309 and 160/308 echoes arrived within 100 ms, with 0 and 132 missing the 1 s deadline.
+The feature branch retains the linear curve as the opt-in recovery setting.
+
+To repeat the linear trial, use the host and image settings above with the NVENC backend.
 
 ```sh
-ADAPTIVE_FRAMERATE_CURVE=linear ADAPTIVE_MIN_FRAMERATE=5 ADAPTIVE_MIN_BITRATE=64000 \
-  ADAPTIVE_DIRECTION=both ADAPTIVE_TREATMENTS=adaptive node tests/video/adaptive-host.mjs
-node tests/video/adaptive-recovery-analyze.mjs .runtime/adaptive-host-<run-id>
-node tests/video/adaptive-receipt-analyze.mjs .runtime/adaptive-host-<run-id> adaptive
+ADAPTIVE_BACKEND=l4t_v4l2 ADAPTIVE_FRAMERATE_CURVE=linear ADAPTIVE_MIN_FRAMERATE=5 \
+  ADAPTIVE_MIN_BITRATE=64000 ADAPTIVE_DIRECTION=both ADAPTIVE_TREATMENTS=adaptive \
+  ADAPTIVE_WEAK_KBPS=400 ADAPTIVE_WEAK_MS=30000 ADAPTIVE_RECOVERY_MS=45000 \
+  node tests/video/adaptive-host.mjs
+node tests/video/adaptive-recovery-analyze.mjs "$RUN_DIR"
+node tests/video/adaptive-command-analyze.mjs "$RUN_DIR"
+node tests/video/adaptive-receipt-analyze.mjs "$RUN_DIR"
 ```
 
-Candidate captures add ID-keyed ROS receipt epochs and monotonic timestamps. The callback
-accumulates in memory and drains only after measurement; echo data and QoS stay identical.
-For the first candidate, all 309 weak commands reached ROS within one second after accounting
-for a ±338 ms host-clock alignment bound. Of 110 echo RTTs over one second, at least 100 had
-more than one second of delay after ROS receipt. This distinguishes post-ROS response delay
-without claiming precise sub-100-ms one-way latency. `adaptive-receipt-analyze.mjs` reports the
-clock bounds and causal checks, assuming relative host clocks stay stable through the run;
-browser RTT itself uses one monotonic clock and needs no cross-host synchronization.
-
-An additional **unshipped** FPS-only probation experiment (`61b6dacc`, local experimental
-branch) was evaluated twice without retuning. Its retention gate was fixed before the runs:
-both runs had to display more than 10 fps for three consecutive post-release samples within
-45 s, keep the whole impairment display gap at most 3 s with no failed connection, and keep
-100 ms / one-second command deadline fractions within the observed linear range (at least
-70/309 timely at 100 ms, at most 219/309 missing at one second). Adequate 10 Hz offered load
-and complete deadline observation were also required.
-
-| Unshipped experiment | Recovery tail displayed fps | Sustained >10 fps by 45 s | Weak ≤100 ms / sent | Weak missing at 1 s | Whole weak maximum display gap |
-| --- | --- | --- | --- | --- | --- |
-| Run 1 | 8.48 | no | 288 / 309 | 0 | 267 ms |
-| Run 2 | 7.65 | no | 160 / 308 | 132 | 1.867 s |
-
-Both runs failed the FPS gate and passed the other gates. Both returned all impairment
-commands eventually and all 450 recovery commands within 100 ms. The first run briefly
-exceeded 10 displayed fps, but not for three consecutive samples. Recovery bitrate targets
-never decreased; nominal admission decreased once in run 1 and never in run 2. These limited
-observations do not establish long-term stability. The experiment is not retained in the
-published runtime or normal harness configuration; an exact replay harness bundle and raw
-captures are retained with the local experimental worktree. The measured linear option
-remains available, with its recovery variability and quality limits above.
-
-One failed setup was retained separately: a read-only SSH clock query hung before any trial
-container or measurement. The verified query process was stopped and the same candidate
-restarted. Clock reads now have a 15 s deadline and one read-only retry; post-measurement
-clock observations are supplemental and cannot change a completed trial's media or commands.
+Set `RUN_DIR` to the capture directory printed by the host script.
