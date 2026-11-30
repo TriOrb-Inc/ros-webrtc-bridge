@@ -75,6 +75,26 @@ assert.equal(repairStats.nackCount, 2);
 assert.equal(repairStats.retransmittedPacketsSent, 1);
 assert.equal(repairStats.retransmissionsSuppressed, 1);
 
+// RTX prepends the original 16-bit sequence. Denied repairs do not consume RTX sequence numbers.
+repairSender.rtxPayloadType = 97;
+const rtxSequence = repairSender.rtxSequenceNumber;
+const charges = [];
+let allowRtx = false;
+repairSender.allowRetransmission = bytes => { charges.push(bytes); return allowRtx; };
+const group = new RtcpTransportLayerFeedback({ feedback: new GenericNack({ lost: [8, 135, 7] }) });
+repairSender.handleRtcpPacket(group);
+repairSender.handleRtcpPacket(nack);
+assert.deepEqual(charges, Array(2).fill(payload.length + header.serializeSize + 2),
+  'a cache miss and sequence mismatch spend nothing; repeated requests each use the budget');
+assert.equal(repairSender.rtxSequenceNumber, rtxSequence);
+assert.equal(repaired.length, 1);
+allowRtx = true;
+repairSender.handleRtcpPacket(nack);
+assert.equal(repaired.length, 2);
+assert.equal(repaired[1].header.sequenceNumber, rtxSequence);
+assert.equal(repaired[1].payload.readUInt16BE(0), 7);
+assert.deepEqual(repaired[1].payload.subarray(2), payload);
+
 const sender = new RTCPeerConnection({ ...options, codecs: { video: [useH264()] } });
 const receiver = new RTCPeerConnection({ ...options, codecs: { video: [useH264()] } });
 const heartbeat = setInterval(() => console.log('Streaming local media...'), 4000);
