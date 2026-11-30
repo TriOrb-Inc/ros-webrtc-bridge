@@ -164,6 +164,8 @@ export function withRtpPacing(factory: MediaSourceFactory, options: PacingOption
         await source.start(packet => pacer?.receive(packet), () => { clear(); onFailed(); });
       },
       requestKeyframe: () => source.requestKeyframe(),
+      ...(source.setBitrate && { setBitrate: source.setBitrate.bind(source) }),
+      ...(source.encoderStats && { encoderStats: source.encoderStats.bind(source) }),
       stop() { clear(); return source.stop(); },
     };
   };

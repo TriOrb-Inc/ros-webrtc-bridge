@@ -94,6 +94,9 @@ export async function startApp(settings: AppSettings, factories: AppFactories) {
               attach: (track, viewer) => service.attach(track, viewer),
               /** Stop delivering to a viewer. Inputs: track name and viewer; returns void. */
               detach: (track, viewer) => service.detach(track, viewer),
+              feedback: track => videoConfig!.tracks.some(binding => binding.name === track && binding.encoder.adaptive)
+                ? (viewer, report) => service.feedback(track, viewer, report)
+                : undefined,
               /** Forward a decoder's keyframe request. Input: track name; returns void. */
               requestKeyframe: (track: string) => service.requestKeyframe(track),
             } } }) });

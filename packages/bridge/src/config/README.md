@@ -36,6 +36,7 @@ of the three is present; configuring only some of them is rejected rather than h
   stale frame into a live stream.
 - `input` fixes the encoding, geometry and frame rate the source must deliver. Frames that differ are
   rejected, never rescaled, and the values are bounded by `limits.video`.
+- `encoder.adaptive.min_bitrate` opts a live track into [receiver-driven bitrate adaptation](../media/README.md#adaptive-target-bitrate). The configured `encoder.bitrate` is the initial target and ceiling. Optional policy fields and defaults are listed in the media documentation.
 - `encoder.backend` is mandatory and validated against the known backends. There is no `auto` value.
   `bitrate` is always bits per second; converting to each element's unit belongs to the backend.
   `profile` and `bitrate` are checked against what the selected backend supports.

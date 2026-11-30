@@ -1,3 +1,4 @@
+import type { VideoFeedback } from '../transport/video-feedback.js';
 import { fields, textField } from './protocol.js';
 import type { VideoSlot } from '../transport/types.js';
 import type { VideoState, Viewer } from '../media/types.js';
@@ -31,6 +32,7 @@ export interface VideoAccess {
   attach(track: string, viewer: Viewer): void;
   detach(track: string, viewer: Viewer): void;
   requestKeyframe(track: string): void;
+  feedback?(track: string): ((viewer: Viewer, report: VideoFeedback) => void) | undefined;
 }
 
 /**
@@ -126,6 +128,10 @@ export class VideoRouter {
     entry.viewer = this.viewer(track, slot, () => { entry.watching = false; entry.attached = false; });
     // A decoder recovering from loss asks the sender, not the source; forward it to the encoder.
     slot.onKeyframeRequest(() => { if (entry.watching) this.access.requestKeyframe(track); });
+    const reportFeedback = this.access.feedback?.(track);
+    if (reportFeedback) slot.onFeedback?.(report => {
+      if (entry.watching) reportFeedback(entry.viewer, report);
+    });
     this.bound.set(track, entry);
     return entry;
   }

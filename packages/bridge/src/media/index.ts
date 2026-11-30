@@ -1,3 +1,4 @@
+import type { VideoFeedback } from '../transport/video-feedback.js';
 import { VideoSource } from './source.js';
 import type { VideoBinding, VideoConfig } from '../config/types.js';
 import type { MediaSourceFactory, Schedule, VideoDiagnostics, Viewer } from './types.js';
@@ -101,6 +102,11 @@ export class MediaService {
   /** Detach a viewer. Inputs: track name and viewer; returns void. The encoder stops after the grace window. */
   detach(track: string, viewer: Viewer): void {
     this.source(track).remove(viewer);
+  }
+
+  /** Forward feedback belonging to a currently attached viewer. */
+  feedback(track: string, viewer: Viewer, report: VideoFeedback): void {
+    this.source(track).feedback(viewer, report);
   }
 
   /** Ask a source for an IDR. Input: track name; returns void. Repeated requests are rate limited. */

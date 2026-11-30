@@ -87,3 +87,40 @@ Set `BRIDGE_VIDEO_RTP_AGGREGATION=zero-latency` to enable H.264 RTP aggregation 
 Set `BRIDGE_VIDEO_RTP_PARAMETER_SETS=standalone` to isolate leading SPS/PPS from STAP-A for both live streams and fixture replay. Subsequent NAL units keep their order and share a packet when possible. Splitting preserves the marker on the final packet only, and the shared video source assigns continuous RTP sequence numbers before fan-out. This option adds packets around keyframes without adding a frame buffer.
 
 Optional RTP pacing limits the rate of initial video sends for each source. It admits complete access units using the remaining serialization budget and spaces accepted RTP packets across the event loop. When a unit exceeds the budget, the source skips it and dependent frames until a marked unit containing SPS, PPS, and IDR fits. Use a budget that accommodates a complete IDR and a video rate below the measured link capacity to leave room for commands, feedback and retransmissions. Frame delivery can be delayed or interrupted by the queue policy. Recovery after a sender-side discard waits for the next periodic keyframe or an independently requested keyframe. Multiple tracks and viewers increase total link demand.
+
+## Adaptive target bitrate
+
+For a live encoder, add `adaptive: { min_bitrate: 64000 }` to its `encoder` section. The
+configured `bitrate` remains both the initial rate and the ceiling. An adaptive track
+requires a backend whose bitrate property can be written while PLAYING, which the worker
+verifies during startup. The fixture backend has no encoder and does not accept this setting.
+
+Each receiver contributes feedback for its own negotiated video sender. The shared rate
+uses the lowest fresh single-stream REMB budget and cuts after a new high-loss Receiver
+Report. Repeated and out-of-order reports do not trigger cuts. A low-loss viewer cannot
+force an increase while another fresh report indicates loss above the healthy threshold.
+Detached viewers lose influence immediately. A silent viewer ages out and recovery still
+requires a fresh low-loss report from at least one viewer. REMB alone can cap or lower the
+target. The rate holds when all feedback expires.
+
+Use `encoder.adaptive.policy` to override the following defaults.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `tick_ms` | 500 | Time between shared-rate decisions |
+| `stale_ms` | 5,000 | Feedback expires at this age |
+| `join_grace_ms` | 2,000 | Joining peers without feedback briefly hold recovery |
+| `recovery_ms` | 3,000 | Minimum healthy interval between increases |
+| `high_loss` | 0.05 | A new loss fraction at or above this level triggers a cut |
+| `healthy_loss` | 0.02 | Recovery requires fresh loss fractions below this level |
+| `loss_multiplier` | 0.75 | Multiply the previous target by this amount after a cut |
+| `bandwidth_multiplier` | 0.80 | Remaining target budget as a fraction of single-stream REMB |
+| `increase_fraction` | 0.10 | Increase by at least this fraction during recovery |
+| `minimum_increase` | 16,000 | Minimum recovery step in bits per second before clipping to the budget |
+
+This is shared live video adaptation driven by observed loss and receiver hints. Multi-SSRC
+REMB is ignored because it describes an aggregate budget. The controller does not allocate
+total link bandwidth across tracks or viewers and does not alter DataChannel scheduling or
+the optional fixed RTP pacing cap. Encoder output can differ from its target, especially
+during scene changes and IDRs. Internal diagnostics expose the target, accepted report counts,
+and the worker's latest actual bitrate property and cumulative packet bytes when available.

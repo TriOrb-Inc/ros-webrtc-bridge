@@ -1,3 +1,5 @@
+import { AdaptiveBitrate } from './adaptive-bitrate.js';
+import type { VideoFeedback } from '../transport/video-feedback.js';
 import type { MediaSource, VideoDiagnostics, VideoSourceOptions, VideoState, Viewer } from './types.js';
 
 /** H.264 RTP clock, fixed by RFC 6184. Used to space one encoder's stream after the previous one. */
@@ -15,6 +17,8 @@ export class VideoSource {
   private readonly options: VideoSourceOptions;
   private readonly viewers = new Set<Viewer>();
   private source?: MediaSource;
+  private readonly adaptive?: AdaptiveBitrate<Viewer>;
+  private cancelAdaptive?: () => void;
   // While armed, the encoder still runs with no viewers: the grace window before it stops.
   private cancelGrace?: () => void;
   private cancelStart?: () => void;
@@ -34,6 +38,8 @@ export class VideoSource {
   /** Own one validated binding. Input: VideoSourceOptions with injected clock and scheduler; returns a source. */
   constructor(options: VideoSourceOptions) {
     this.options = options;
+    const { adaptive, bitrate } = options.binding.encoder;
+    if (adaptive) this.adaptive = new AdaptiveBitrate(adaptive.minBitrate, bitrate, adaptive.policy);
   }
 
   /**
@@ -51,8 +57,10 @@ export class VideoSource {
 
   /** Report counters for internal diagnostics. No input; returns a snapshot without paths or payloads. */
   get diagnostics(): VideoDiagnostics {
+    const encoderStats = this.source?.encoderStats?.();
     return { track: this.options.binding.name, backend: this.options.binding.encoder.backend,
-      state: this.phase, viewers: this.viewers.size, packets: this.packets, keyframeRequests: this.keyframeRequests };
+      state: this.phase, viewers: this.viewers.size, packets: this.packets, keyframeRequests: this.keyframeRequests,
+      ...this.adaptive?.diagnostics, ...(encoderStats && { encoderStats }) };
   }
 
   /**
@@ -100,6 +108,7 @@ export class VideoSource {
    */
   add(viewer: Viewer): void {
     this.viewers.add(viewer);
+    this.adaptive?.add(viewer, this.options.clock());
     // Arriving inside the grace window keeps the encoder that never actually stopped, so a page
     // reload costs nothing.
     this.cancelGrace?.();
@@ -118,13 +127,33 @@ export class VideoSource {
    * @returns void. The stop is deferred by the configured grace window.
    */
   remove(viewer: Viewer): void {
-    if (!this.viewers.delete(viewer) || this.viewers.size > 0 || this.phase === 'idle') return;
+    if (!this.viewers.delete(viewer)) return;
+    this.adaptive?.remove(viewer);
+    if (this.viewers.size > 0 || this.phase === 'idle') return;
     // Keep the phase as it is: the encoder is still running, just unwatched. The armed timer is
     // what distinguishes this from an ordinary active source.
     this.cancelGrace = this.options.schedule(() => {
       this.cancelGrace = undefined;
       void this.finish('idle');
     }, this.options.settings.stopGraceMs);
+  }
+
+  /** A watching peer's normalized RTCP feedback. Detached viewers have no authority. */
+  feedback(viewer: Viewer, report: VideoFeedback): void {
+    this.adaptive?.observe(viewer, report, this.options.clock());
+  }
+
+  private scheduleAdaptation(source: MediaSource, controller: AdaptiveBitrate<Viewer>, setBitrate: (rate: number) => void): void {
+    this.cancelAdaptive = this.options.schedule(() => {
+      const target = controller.tick(this.options.clock());
+      try {
+        if (target !== undefined) setBitrate(target);
+      } catch {
+        this.options.onError();
+        void this.finish('failed');
+      }
+      if (this.source === source) this.scheduleAdaptation(source, controller, setBitrate);
+    }, controller.tickMs);
   }
 
   /** Ask the encoder for an IDR, rate limited. No input; returns void. Bursts of PLI collapse into one. */
@@ -175,6 +204,10 @@ export class VideoSource {
       await source.start(
         packet => { if (this.source === source) this.deliver(packet); },
         () => { if (this.source === source) void this.finish('failed'); });
+      if (this.source === source && this.adaptive) {
+        if (!source.setBitrate) throw new Error('adaptive backend cannot update bitrate');
+        this.scheduleAdaptation(source, this.adaptive, source.setBitrate.bind(source));
+      }
     } catch {
       this.options.onError();
       await this.finish('failed');
@@ -227,6 +260,9 @@ export class VideoSource {
 
   /** Release the encoder and settle on a terminal phase. Input: resulting state; returns a completion Promise. */
   private async finish(phase: 'idle' | 'failed'): Promise<void> {
+    this.cancelAdaptive?.();
+    this.cancelAdaptive = undefined;
+    this.adaptive?.reset();
     this.cancelStart?.();
     this.cancelStart = undefined;
     this.cancelGrace?.();

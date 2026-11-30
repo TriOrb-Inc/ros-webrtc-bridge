@@ -5,6 +5,7 @@ import { request as httpsRequest } from 'node:https';
 import path from 'node:path';
 import test from 'node:test';
 import { launch, videoSlot, type MediaTransport } from '../../../packages/bridge/src/app/cli.js';
+import type { RtcpFeedback } from '../../../packages/bridge/src/transport/video-feedback.js';
 import type { MediaTrack, Peer, RtpTransceiver, Signal } from '../../../packages/bridge/src/transport/types.js';
 import { definition, fakePeer, settings, signal, source } from './fixtures.js';
 
@@ -13,8 +14,9 @@ function transport() {
   const written: Buffer[] = [];
   const state = { stopped: 0, direction: '', codecs: [] as unknown[] };
   const pli = signal<[]>();
+  const rtcp = signal<[RtcpFeedback]>();
   const track: MediaTrack = { writeRtp(packet) { written.push(packet); }, stop() { state.stopped++; } };
-  const transceiver: RtpTransceiver = { mid: null, codecs: [], sender: { onPictureLossIndication: pli as unknown as Signal<[]> } };
+  const transceiver: RtpTransceiver = { mid: null, codecs: [], sender: { onPictureLossIndication: pli as unknown as Signal<[]>, ssrc: 42, onRtcp: rtcp } };
   const peer = {
     /** Record the requested transceiver. Inputs: track and options; returns the fake transceiver. */
     addTransceiver(_track: MediaTrack, options: { direction: string }) { state.direction = options.direction; return transceiver; },
@@ -23,7 +25,7 @@ function transport() {
     MediaStreamTrack: class { constructor(_props: { kind: 'video' }) { return track; } } as unknown as MediaTransport['MediaStreamTrack'],
     useH264: (props: Record<string, unknown>) => ({ h264: props }),
   };
-  return { media, peer, transceiver, written, state, pli,
+  return { media, peer, transceiver, written, state, pli, rtcp,
     /** Record the codecs assigned to the transceiver. @returns Assigned codec list */
     codecs: () => transceiver.codecs };
 }
@@ -136,4 +138,28 @@ test('serves a configured track through the real startup path', async () => {
   assert.equal(t.state.direction, 'sendonly');
   assert.ok(peer);
   await app.close();
+});
+
+test('video slot delivers only feedback for its own RTP sender', () => {
+  const fake = transport();
+  const slot = videoSlot(fake.media, fake.peer, { payloadType: 96, profileLevelId: '42e01f' });
+  const samples: unknown[] = [];
+  slot.onFeedback?.(sample => samples.push(sample));
+  fake.rtcp.emit({ type: 201, reports: [
+    { ssrc: 41, highestSequence: 2, fractionLost: 2 },
+    { ssrc: 42, highestSequence: 3, fractionLost: 64 },
+  ] });
+  // Keep the per-slot sequence high-water mark even when watching is toggled in the router.
+  fake.rtcp.emit({ type: 201, reports: [{ ssrc: 42, highestSequence: 3, fractionLost: 255 }] });
+  fake.rtcp.emit({ type: 201, reports: [{ ssrc: 42, highestSequence: 2, fractionLost: 255 }] });
+  fake.rtcp.emit({ type: 206, feedback: { uniqueID: 'REMB', bitrate: 500000n, ssrcFeedbacks: [42] } });
+  assert.deepEqual(samples, [
+    { kind: 'loss', sequence: 3, fraction: 0.25 },
+    { kind: 'bandwidth', bitrate: 500000 },
+  ]);
+  const sender = fake.transceiver.sender as { ssrc?: number; onRtcp?: Signal<[RtcpFeedback]> };
+  delete sender.ssrc;
+  slot.onFeedback?.(() => assert.fail('an unknown sender must not subscribe'));
+  delete sender.onRtcp;
+  slot.onFeedback?.(() => assert.fail('no RTCP signal'));
 });

@@ -10,6 +10,7 @@ import { withRtpPacing } from '../media/pacer.js';
 import { withStandaloneParameterSets } from '../media/packetization.js';
 import type { MediaSourceFactory, WorkerPort, WorkerProcess } from '../media/types.js';
 import type { MediaTrack, Peer, VideoSlot } from '../transport/types.js';
+import { newerRtcpSequence, videoFeedback } from '../transport/video-feedback.js';
 import { startApp } from './runtime.js';
 import { inspectConfig } from './registry.js';
 
@@ -44,6 +45,21 @@ export function videoSlot(transport: MediaTransport, peer: Peer,
     write(packet: Buffer): void { track.writeRtp(packet); },
     /** Forward the decoder's keyframe requests. Input: callback; returns void. */
     onKeyframeRequest(callback: () => void): void { transceiver.sender.onPictureLossIndication.subscribe(callback); },
+    onFeedback(callback): void {
+      let highestSequence: number | undefined;
+      const { onRtcp, ssrc } = transceiver.sender;
+      if (onRtcp && ssrc !== undefined) {
+        onRtcp.subscribe(packet => {
+          for (const feedback of videoFeedback(packet, ssrc)) {
+            if (feedback.kind === 'loss') {
+              if (highestSequence !== undefined && !newerRtcpSequence(feedback.sequence, highestSequence)) continue;
+              highestSequence = feedback.sequence;
+            }
+            callback(feedback);
+          }
+        });
+      }
+    },
     /** Release the track. No input; returns void. */
     stop(): void { track.stop(); },
   };

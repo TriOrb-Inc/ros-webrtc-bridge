@@ -204,3 +204,38 @@ test('bounds the output geometry', () => {
   rejects(value => { value.video_tracks.front.output = { width: 1280 }; }, 'video_tracks.front.output.height');
   rejects(value => { value.video_tracks.front.output = { width: 1280, height: 720, fit: 'contain' }; }, 'video_tracks.front.output.fit');
 });
+
+test('validates opt-in adaptive bounds and optional policy for live video', () => {
+  const parse = (adaptive: unknown) => {
+    const value = root(value => { value.video_tracks.front.encoder.adaptive = adaptive; });
+    return parseVideoConfig(JSON.stringify(value), topicsOf(value))!.tracks[0].encoder.adaptive;
+  };
+  assert.equal(parse({ min_bitrate: 64_000 })?.policy?.tickMs, 500);
+  const tuned = parse({ min_bitrate: 100_000, policy: { high_loss: 0.08, stale_ms: 4000 } });
+  assert.equal(tuned?.minBitrate, 100_000);
+  assert.equal(tuned?.policy?.highLoss, 0.08);
+  assert.equal(tuned?.policy?.staleMs, 4000);
+  assert.equal(tuned?.policy?.tickMs, 500);
+  assert.ok(Object.isFrozen(tuned?.policy));
+
+  const encoderPath = 'video_tracks.front.encoder.adaptive';
+  rejects(value => {
+    value.video_tracks.front.encoder.backend = 'fixture';
+    value.video_tracks.front.encoder.adaptive = { min_bitrate: 100_000 };
+  }, encoderPath);
+  for (const min_bitrate of [63_999, 4_000_000]) {
+    rejects(value => { value.video_tracks.front.encoder.adaptive = { min_bitrate }; }, encoderPath + '.min_bitrate');
+  }
+  for (const [policy, field] of [
+    [{ high_loss: 1 }, '.high_loss'],
+    [{ tick_ms: 600001 }, '.tick_ms'],
+    [{ minimum_increase: 100000001 }, '.minimum_increase'],
+    [{ high_loss: 0.02 }, ''],
+    [{ tick_ms: 5000 }, ''],
+    [{ join_grace_ms: 5001 }, ''],
+    [{ recovery_ms: 499 }, ''],
+  ] as const) {
+    rejects(value => { value.video_tracks.front.encoder.adaptive = { min_bitrate: 100_000, policy }; },
+      encoderPath + '.policy' + field);
+  }
+});

@@ -52,28 +52,31 @@ function encoder() {
       async probe() { state.probed++; },
       async start(onPacket) { state.started++; emit = onPacket; },
       requestKeyframe() {},
+      setBitrate() {},
       async stop() { state.stopped++; },
     }),
   };
 }
 
 /** Start an app serving one fixture-backed video track. @param change Factory overrides @returns Harness */
-async function harness(change: Partial<AppFactories> = {}) {
+async function harness(change: Partial<AppFactories> = {}, adaptive = false) {
   const base = fixture();
   const delays: { at: number; callback: () => void }[] = [];
   const e = encoder();
-  const slots: { mid: string; written: Buffer[]; stopped: number; pli?: () => void }[] = [];
+  type Feedback = Parameters<NonNullable<VideoSlot['onFeedback']>>[0];
+  const slots: { mid: string; written: Buffer[]; stopped: number; pli?: () => void; feedback?: Feedback }[] = [];
   let handle!: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
   const factories: AppFactories = {
     ...base.factories,
-    videoBackends: { fixture: e.factory },
+    videoBackends: { fixture: e.factory, openh264: e.factory },
     /** Create a fake transceiver slot. Inputs: peer and offered codec; returns a recorded slot. */
     makeVideoSlot(_peer: Peer, offered) {
-      const entry = { mid: String(slots.length), written: [] as Buffer[], stopped: 0, pli: undefined as (() => void) | undefined };
+      const entry = { mid: String(slots.length), written: [] as Buffer[], stopped: 0, pli: undefined as (() => void) | undefined, feedback: undefined as Feedback | undefined };
       slots.push(entry);
       return { get mid() { return entry.mid; }, profileLevelId: offered.profileLevelId,
         write(packet: Buffer) { entry.written.push(packet); },
-        onKeyframeRequest(callback: () => void) { entry.pli = callback; }, stop() { entry.stopped++; } } satisfies VideoSlot;
+        onKeyframeRequest(callback: () => void) { entry.pli = callback; },
+        onFeedback(callback: Feedback) { entry.feedback = callback; }, stop() { entry.stopped++; } } satisfies VideoSlot;
     },
     /** Capture the signaling handler. Input: handler; returns a closable server. */
     async listen(handler) { handle = handler; return { async close() {} }; },
@@ -85,7 +88,8 @@ async function harness(change: Partial<AppFactories> = {}) {
     },
     ...change,
   };
-  const app = await startApp({ ...settings, configSource: VIDEO_CONFIG, videoScopes: ['video.front'] }, factories);
+  const configSource = adaptive ? VIDEO_CONFIG.replace('backend: fixture,', 'backend: openh264, adaptive: {min_bitrate: 64000},') : VIDEO_CONFIG;
+  const app = await startApp({ ...settings, configSource, videoScopes: ['video.front'] }, factories);
   return { ...base, app, encoder: e, slots, delays,
     /** Submit an offer. @param sdp Offer text @returns HTTP status */
     async offer(sdp = OFFER) {
@@ -228,4 +232,18 @@ test('leaves a DataChannel-only deployment untouched', async () => {
   control.onMessage.emit(Buffer.from(JSON.stringify({ v: 1, op: 'video.subscribe', id: 'r1', track: 'front' })));
   assert.deepEqual(control.sent.at(-1), { v: 1, op: 'error', id: 'r1', code: 'request_rejected' });
   await app.close();
+});
+
+test('the app forwards attached viewer feedback only for an adaptive track', async () => {
+  const h = await harness({}, true);
+  assert.equal(await h.offer(), 200);
+  const control = connect(h);
+  control.onMessage.emit(Buffer.from(JSON.stringify({ v: 1, op: 'video.subscribe', id: 'r1', track: 'front' })));
+  assert.ok(h.slots[0].feedback);
+  h.slots[0].feedback({ kind: 'loss', sequence: 10, fraction: 0.25 });
+  assert.equal(h.app.videoDiagnostics()[0].lossReports, 1);
+  control.onMessage.emit(Buffer.from(JSON.stringify({ v: 1, op: 'video.unsubscribe', id: 'r2', mid: '0' })));
+  h.slots[0].feedback({ kind: 'loss', sequence: 20, fraction: 0.75 });
+  assert.equal(h.app.videoDiagnostics()[0].lossReports, 1);
+  await h.app.close();
 });

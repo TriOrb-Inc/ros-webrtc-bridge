@@ -1,6 +1,6 @@
 import { rosQos } from './binding.js';
 import { ConfigError, choice, positive, readDocument, record, string, topicName } from './validation.js';
-import type { BridgeConfig, VideoBinding, VideoConfig, VideoLimits, VideoSettings } from './types.js';
+import type { AdaptiveVideoPolicy, BridgeConfig, VideoBinding, VideoConfig, VideoLimits, VideoSettings } from './types.js';
 
 /**
  * ROS image encodings this bridge accepts, mapped to the GStreamer raw format a backend must request.
@@ -126,6 +126,41 @@ function videoOutput(value: unknown, limits: VideoLimits, path: string): NonNull
   return Object.freeze({ width, height });
 }
 
+/** Defaults shared by validated YAML and the controller. Loss fields are fractions, not percentages. */
+export const ADAPTIVE_VIDEO_DEFAULTS: AdaptiveVideoPolicy = Object.freeze({
+  tickMs: 500, staleMs: 5000, joinGraceMs: 2000, recoveryMs: 3000,
+  highLoss: 0.05, healthyLoss: 0.02, lossMultiplier: 0.75, bandwidthMultiplier: 0.8,
+  increaseFraction: 0.10, minimumIncrease: 16000,
+});
+
+function adaptivePolicy(value: unknown, path: string): AdaptiveVideoPolicy {
+  const keys = {
+    tickMs: 'tick_ms', staleMs: 'stale_ms', joinGraceMs: 'join_grace_ms', recoveryMs: 'recovery_ms',
+    highLoss: 'high_loss', healthyLoss: 'healthy_loss', lossMultiplier: 'loss_multiplier',
+    bandwidthMultiplier: 'bandwidth_multiplier', increaseFraction: 'increase_fraction',
+    minimumIncrease: 'minimum_increase',
+  } as const;
+  const fractions: readonly string[] = ['highLoss', 'healthyLoss', 'lossMultiplier', 'bandwidthMultiplier', 'increaseFraction'];
+  const map = record(value, Object.values(keys), path);
+  const policy = { ...ADAPTIVE_VIDEO_DEFAULTS };
+  for (const key of Object.keys(keys) as (keyof AdaptiveVideoPolicy)[]) {
+    const field = keys[key];
+    if (map[field] === undefined) continue;
+    const fraction = fractions.includes(key);
+    const amount = positive(map[field], path + '.' + field, !fraction);
+    if (fraction && amount >= 1) throw new ConfigError(path + '.' + field, 'must be a fraction below one');
+    if (!fraction && amount > (key === 'minimumIncrease' ? 100_000_000 : 600_000)) {
+      throw new ConfigError(path + '.' + field, 'above the supported maximum');
+    }
+    policy[key] = amount;
+  }
+  if (policy.healthyLoss >= policy.highLoss || policy.staleMs <= policy.tickMs ||
+    policy.joinGraceMs > policy.staleMs || policy.recoveryMs < policy.tickMs) {
+    throw new ConfigError(path, 'inconsistent loss thresholds or intervals');
+  }
+  return Object.freeze(policy);
+}
+
 /**
  * Validate encoder selection and parameters.
  * @param value Raw map, e.g. `{codec:'h264', backend:'l4t_v4l2', bitrate:4000000, keyframe_interval:30, profile:'constrained_baseline'}`.
@@ -133,7 +168,7 @@ function videoOutput(value: unknown, limits: VideoLimits, path: string): NonNull
  * @returns Frozen encoder description. There is no `auto` backend and no fallback.
  */
 function videoEncoder(value: unknown, path: string): VideoBinding['encoder'] {
-  const map = record(value, ['codec', 'backend', 'bitrate', 'keyframe_interval', 'profile'], `${path}.encoder`);
+  const map = record(value, ['codec', 'backend', 'bitrate', 'keyframe_interval', 'profile', 'adaptive'], `${path}.encoder`);
   choice(map.codec, ['h264'], `${path}.encoder.codec`);
   const backend = choice(map.backend, Object.keys(VIDEO_BACKENDS) as (keyof typeof VIDEO_BACKENDS)[], `${path}.encoder.backend`);
   const descriptor = VIDEO_BACKENDS[backend];
@@ -146,7 +181,19 @@ function videoEncoder(value: unknown, path: string): VideoBinding['encoder'] {
   if (!(descriptor.profiles as readonly string[]).includes(profile)) {
     throw new ConfigError(`${path}.encoder.profile`, 'unsupported by the selected backend');
   }
-  return Object.freeze({ codec: 'h264', backend, bitrate, keyframeInterval: positive(map.keyframe_interval, `${path}.encoder.keyframe_interval`, true), profile });
+  let adaptive;
+  if (map.adaptive !== undefined) {
+    const adaptivePath = path + '.encoder.adaptive';
+    if (backend === 'fixture') throw new ConfigError(adaptivePath, 'requires a live encoder');
+    const options = record(map.adaptive, ['min_bitrate', 'policy'], adaptivePath);
+    const minBitrate = positive(options.min_bitrate, adaptivePath + '.min_bitrate', true);
+    if (minBitrate < descriptor.bitrate[0] || minBitrate >= bitrate) {
+      throw new ConfigError(adaptivePath + '.min_bitrate', 'must be supported by the backend and below bitrate');
+    }
+    const policy = options.policy === undefined ? ADAPTIVE_VIDEO_DEFAULTS : adaptivePolicy(options.policy, adaptivePath + '.policy');
+    adaptive = Object.freeze({ minBitrate, policy });
+  }
+  return Object.freeze({ codec: 'h264', backend, bitrate, ...(adaptive && { adaptive }), keyframeInterval: positive(map.keyframe_interval, `${path}.encoder.keyframe_interval`, true), profile });
 }
 
 /**

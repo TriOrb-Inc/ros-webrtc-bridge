@@ -1,3 +1,4 @@
+import type { RtcpFeedback, VideoFeedback } from './video-feedback.js';
 import type { Channel } from '../router/types.js';
 
 /** Minimal werift surface. Tests inject fakes at the same boundary. */
@@ -28,7 +29,11 @@ export interface MediaTrack {
 export interface RtpTransceiver {
   readonly mid: string | null;
   codecs: unknown[];
-  readonly sender: { readonly onPictureLossIndication: Signal<[]> };
+  readonly sender: {
+    readonly onPictureLossIndication: Signal<[]>;
+    readonly ssrc?: number;
+    readonly onRtcp?: Signal<[RtcpFeedback]>;
+  };
 }
 
 export interface Peer {
@@ -61,6 +66,7 @@ export interface VideoSlot {
   write(packet: Buffer): void;
   /** Request an IDR from whatever produces this stream, e.g. after RTCP PLI. */
   onKeyframeRequest(callback: () => void): void;
+  onFeedback?(callback: (feedback: VideoFeedback) => void): void;
   stop(): void;
 }
 

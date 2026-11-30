@@ -70,6 +70,8 @@ export function withStandaloneParameterSets(factory: MediaSourceFactory): MediaS
       probe: () => source.probe(),
       start: (sink, onFailed) => source.start(standaloneParameterSets(sink), onFailed),
       requestKeyframe: () => source.requestKeyframe(),
+      ...(source.setBitrate && { setBitrate: source.setBitrate.bind(source) }),
+      ...(source.encoderStats && { encoderStats: source.encoderStats.bind(source) }),
       stop: () => source.stop(),
     };
   };

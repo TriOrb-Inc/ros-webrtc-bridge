@@ -358,6 +358,8 @@ queue is full until the next usable keyframe. This can delay or interrupt displa
 leaving the ROS and DataChannel scheduling paths independent. The budget is per source and does
 not account for peer retransmissions, feedback, or aggregate traffic across viewers.
 
+A live track can opt into [shared adaptive bitrate](../packages/bridge/src/media/README.md#adaptive-target-bitrate). Its attached video senders supply normalized RTCP loss reports and single-stream bitrate hints. A bounded controller limits rate to the weakest fresh viewer, holds in the absence of feedback and recovers gradually. A worker applies the new bitrate on the running encoder. This never changes Topic delivery settings.
+
 ### Negotiation
 
 The browser remains the offerer. It may include receive-only `m=video` sections alongside the single

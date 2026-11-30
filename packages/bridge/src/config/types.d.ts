@@ -30,12 +30,26 @@ export interface VideoInput {
   readonly framerate: number;
 }
 
+export interface AdaptiveVideoPolicy {
+  readonly tickMs: number;
+  readonly staleMs: number;
+  readonly joinGraceMs: number;
+  readonly recoveryMs: number;
+  readonly highLoss: number;
+  readonly healthyLoss: number;
+  readonly lossMultiplier: number;
+  readonly bandwidthMultiplier: number;
+  readonly increaseFraction: number;
+  readonly minimumIncrease: number;
+}
+
 /** Encoder selection. The backend is always explicit: there is no `auto` value and no fallback. */
 export interface VideoEncoder {
   readonly codec: 'h264';
   readonly backend: 'fixture' | 'l4t_v4l2' | 'openh264';
   /** Target rate in bits per second. Each backend converts to the unit its element expects. */
   readonly bitrate: number;
+  readonly adaptive?: Readonly<{ minBitrate: number; policy?: AdaptiveVideoPolicy }>;
   readonly keyframeInterval: number;
   readonly profile: 'constrained_baseline' | 'main' | 'high';
 }

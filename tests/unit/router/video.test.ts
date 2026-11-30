@@ -293,3 +293,35 @@ test('keeps attach and detach paired through failure, retry and close', () => {
   g.router.close();
   assert.deepEqual(g.detached, ['front', 'front'], 'two attachments released, not three');
 });
+
+test('only attached adaptive viewers can forward RTCP feedback', () => {
+  const entry = slot('0');
+  const rates: number[] = [];
+  const sample = { kind: 'bandwidth', bitrate: 128000 } as const;
+  let feedback: Parameters<NonNullable<VideoSlot['onFeedback']>>[0] | undefined;
+  const videoSlot = { ...entry.value, onFeedback: (handler: typeof feedback) => { feedback = handler; } };
+  const access: VideoAccess = {
+    maxSlots: 1,
+    catalog: () => [],
+    authorize: () => true,
+    profileIdc: () => 66,
+    attach() {},
+    detach() {},
+    requestKeyframe() {},
+    feedback: () => (_, report) => {
+      if (report.kind === 'bandwidth') rates.push(report.bitrate);
+    },
+  };
+  const router = new VideoRouter(access, [videoSlot], () => {});
+  router.operation({ op: 'video.subscribe', id: '1', track: 'front' }, '1');
+  feedback?.(sample);
+  router.operation({ op: 'video.unsubscribe', id: '2', mid: '0' }, '2');
+  feedback?.(sample);
+  assert.deepEqual(rates, [128000]);
+  router.operation({ op: 'video.subscribe', id: '3', track: 'front' }, '3');
+  feedback?.(sample);
+  assert.deepEqual(rates, [128000, 128000]);
+  router.close();
+  feedback?.(sample);
+  assert.deepEqual(rates, [128000, 128000]);
+});
