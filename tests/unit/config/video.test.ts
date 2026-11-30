@@ -216,6 +216,8 @@ test('validates opt-in adaptive bounds and optional policy for live video', () =
   assert.equal(tuned?.policy?.highLoss, 0.08);
   assert.equal(tuned?.policy?.staleMs, 4000);
   assert.equal(tuned?.policy?.tickMs, 500);
+  assert.equal(parse({ min_bitrate: 64000, min_framerate: 5 })?.minFramerate, 5);
+  assert.equal(parse({ min_bitrate: 64000 })?.minFramerate, undefined);
   assert.ok(Object.isFrozen(tuned?.policy));
 
   const encoderPath = 'video_tracks.front.encoder.adaptive';
@@ -225,6 +227,10 @@ test('validates opt-in adaptive bounds and optional policy for live video', () =
   }, encoderPath);
   for (const min_bitrate of [63_999, 4_000_000]) {
     rejects(value => { value.video_tracks.front.encoder.adaptive = { min_bitrate }; }, encoderPath + '.min_bitrate');
+  }
+  for (const min_framerate of [0, 0.5, 30, 31, '5']) {
+    rejects(value => { value.video_tracks.front.encoder.adaptive = { min_bitrate: 100000, min_framerate }; },
+      encoderPath + '.min_framerate');
   }
   for (const [policy, field] of [
     [{ high_loss: 1 }, '.high_loss'],

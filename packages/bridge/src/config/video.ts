@@ -76,7 +76,7 @@ function videoBinding(name: string, value: unknown, limits: VideoLimits): VideoB
     name, rosTopic, rosType, rosQos: qos,
     input,
     ...(output === undefined ? {} : { output }),
-    encoder: videoEncoder(map.encoder, path),
+    encoder: videoEncoder(map.encoder, path, input.framerate),
     // Omitting the scope is not "public": the caller denies every scope it was not granted.
     access: Object.freeze({ subscribeScope: string(access.subscribe_scope, /^[A-Za-z0-9_.:-]+$/, `${path}.access.subscribe_scope`) }),
   });
@@ -167,7 +167,7 @@ function adaptivePolicy(value: unknown, path: string): AdaptiveVideoPolicy {
  * @param path Owning configuration path, e.g. `video_tracks.front`.
  * @returns Frozen encoder description. There is no `auto` backend and no fallback.
  */
-function videoEncoder(value: unknown, path: string): VideoBinding['encoder'] {
+function videoEncoder(value: unknown, path: string, inputFramerate: number): VideoBinding['encoder'] {
   const map = record(value, ['codec', 'backend', 'bitrate', 'keyframe_interval', 'profile', 'adaptive'], `${path}.encoder`);
   choice(map.codec, ['h264'], `${path}.encoder.codec`);
   const backend = choice(map.backend, Object.keys(VIDEO_BACKENDS) as (keyof typeof VIDEO_BACKENDS)[], `${path}.encoder.backend`);
@@ -185,13 +185,18 @@ function videoEncoder(value: unknown, path: string): VideoBinding['encoder'] {
   if (map.adaptive !== undefined) {
     const adaptivePath = path + '.encoder.adaptive';
     if (backend === 'fixture') throw new ConfigError(adaptivePath, 'requires a live encoder');
-    const options = record(map.adaptive, ['min_bitrate', 'policy'], adaptivePath);
+    const options = record(map.adaptive, ['min_bitrate', 'min_framerate', 'policy'], adaptivePath);
     const minBitrate = positive(options.min_bitrate, adaptivePath + '.min_bitrate', true);
     if (minBitrate < descriptor.bitrate[0] || minBitrate >= bitrate) {
       throw new ConfigError(adaptivePath + '.min_bitrate', 'must be supported by the backend and below bitrate');
     }
     const policy = options.policy === undefined ? ADAPTIVE_VIDEO_DEFAULTS : adaptivePolicy(options.policy, adaptivePath + '.policy');
-    adaptive = Object.freeze({ minBitrate, policy });
+    const minFramerate = options.min_framerate === undefined ? undefined :
+      positive(options.min_framerate, adaptivePath + '.min_framerate', true);
+    if (minFramerate !== undefined && minFramerate >= inputFramerate) {
+      throw new ConfigError(adaptivePath + '.min_framerate', 'must be below the input framerate');
+    }
+    adaptive = Object.freeze({ minBitrate, policy, ...(minFramerate !== undefined && { minFramerate }) });
   }
   return Object.freeze({ codec: 'h264', backend, bitrate, ...(adaptive && { adaptive }), keyframeInterval: positive(map.keyframe_interval, `${path}.encoder.keyframe_interval`, true), profile });
 }

@@ -137,6 +137,14 @@ class Encoder:
         self.on_packet = on_packet
         self.frames_in = self.frames_invalid = self.frames_dropped = self.packets = 0
         self.rtp_bytes = 0
+        self.frames_throttled = 0
+        self.input_framerate = self.target_framerate = image['framerate']
+        self.min_framerate = spec['encoder'].get('min_framerate')
+        self.next_frame_at_us = None
+        if self.min_framerate is not None and (
+                type(self.min_framerate) is not int or not 1 <= self.min_framerate < self.input_framerate
+                or spec['encoder'].get('min_bitrate') is None):
+            raise RuntimeError('adaptive framerate requires a positive floor below the input rate and adaptive bitrate')
         # leaky-type=downstream drops the oldest frame rather than blocking the ROS callback: a late
         # frame is worth less than the next one.
         description = (
@@ -219,6 +227,25 @@ class Encoder:
         if self.element.get_property('bitrate') != bitrate:
             raise RuntimeError('encoder did not accept the target bitrate')
         self.bitrate = bitrate
+        if self.min_framerate is not None:
+            scaled_rate = (self.input_framerate * bitrate + self.max_bitrate - 1) // self.max_bitrate
+            target_framerate = max(self.min_framerate, scaled_rate)
+            if target_framerate != self.target_framerate:
+                self.next_frame_at_us = None
+                self.target_framerate = target_framerate
+
+    def _admit_frame(self):
+        """Use the live clock to discard frames before queueing or copying image data."""
+        if self.target_framerate == self.input_framerate:
+            return True
+        now = GLib.get_monotonic_time()
+        due = self.next_frame_at_us
+        if due is not None and now < due:
+            self.frames_throttled += 1
+            return False
+        period = 1_000_000 // self.target_framerate
+        self.next_frame_at_us = due + period if due is not None and due + period > now else now + period
+        return True
 
     def push(self, message):
         """Validate one ROS image and hand it to the encoder.
@@ -234,6 +261,8 @@ class Encoder:
                 or message.height != self.height or message.is_bigendian
                 or message.step < self.expected_step or len(data) != message.step * message.height):
             self.frames_invalid += 1
+            return False
+        if not self._admit_frame():
             return False
         if message.step != self.gst_step:
             # Replace ROS row padding with the stride required by the negotiated caps.
@@ -415,7 +444,9 @@ def run(track, spec, rtp):
                 reported = now
                 emit(op='stats', track=track, frames_in=encoder.frames_in, frames_invalid=encoder.frames_invalid,
                      frames_dropped=encoder.frames_dropped, rtp_out=encoder.packets,
-                     bitrate=encoder.bitrate, rtp_bytes=encoder.rtp_bytes)
+                     bitrate=encoder.bitrate, rtp_bytes=encoder.rtp_bytes,
+                     **({'target_framerate': encoder.target_framerate, 'frames_throttled': encoder.frames_throttled}
+                        if encoder.min_framerate is not None else {}))
     finally:
         encoder.stop()
         node.destroy_node()

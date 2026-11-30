@@ -8,6 +8,9 @@ export type VideoState = 'starting' | 'active' | 'idle' | 'failed';
 export interface EncoderStats {
   readonly bitrate: number;
   readonly rtpBytes: number;
+  readonly targetFramerate?: number;
+  readonly inputFrames?: number;
+  readonly throttledFrames?: number;
 }
 
 /**

@@ -165,7 +165,7 @@ test('keeps a keyframe request harmless when no worker is running', () => {
 
 test('sends adaptive bounds and updates the running worker in bits per second', async () => {
   const p = port();
-  const track = binding({ encoder: { ...binding().encoder, adaptive: { minBitrate: 200000 } } });
+  const track = binding({ encoder: { ...binding().encoder, adaptive: { minBitrate: 200000, minFramerate: 5 } } });
   const source = createWorkerFactory(p.value)(track);
   source.setBitrate?.(250000);
   assert.deepEqual(p.sent, []);
@@ -174,6 +174,7 @@ test('sends adaptive bounds and updates the running worker in bits per second', 
   p.say(READY);
   await starting;
   assert.equal(JSON.parse(p.sent[0]).spec.encoder.min_bitrate, 200000);
+  assert.equal(JSON.parse(p.sent[0]).spec.encoder.min_framerate, 5);
   assert.equal(source.encoderStats?.(), undefined);
   source.setBitrate?.(250000);
   assert.deepEqual(JSON.parse(p.sent.at(-1)!), { v: 1, op: 'set_bitrate', bitrate: 250000 });
@@ -185,6 +186,15 @@ test('sends adaptive bounds and updates the running worker in bits per second', 
   }
   p.say(`${JSON.stringify({ v: 1, op: 'stats', bitrate: 250000, rtp_bytes: -1 })}\n`);
   assert.deepEqual(source.encoderStats?.(), { bitrate: 250000, rtpBytes: 22000 });
+  for (const counters of [
+    { target_framerate: 5, frames_in: 180, frames_throttled: -1 },
+    { target_framerate: 5, frames_in: '180', frames_throttled: 110 },
+    { target_framerate: 5, frames_in: 180, frames_throttled: 110 },
+  ]) {
+    p.say(JSON.stringify({ v: 1, op: 'stats', bitrate: 250000, rtp_bytes: 22500, ...counters }) + '\n');
+  }
+  assert.deepEqual(source.encoderStats?.(),
+    { bitrate: 250000, rtpBytes: 22500, targetFramerate: 5, inputFrames: 180, throttledFrames: 110 });
   await source.stop();
   source.setBitrate?.(200000);
   assert.deepEqual(JSON.parse(p.sent.at(-1)!), { v: 1, op: 'shutdown' });

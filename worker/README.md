@@ -88,6 +88,13 @@ out-of-range or refused target fails the source. `stats.bitrate` reports the las
 accepted. `stats.rtp_bytes` is the cumulative size of produced RTP packets including the RTP headers,
 before network sends. The stream's measured bitrate depends on image content and encoder rate control.
 
+Optional `encoder.min_framerate` enables input admission at the current accepted bitrate
+divided by the ceiling, scaled to the nominal input rate and clamped to the configured minimum.
+The worker drops excess valid ROS frames before copying them into appsrc. It keeps negotiated
+caps and geometry and continues the running RTP stream. With this setting, `stats.target_framerate`
+holds the frame rate cap, `stats.frames_in` counts all received images, and
+`stats.frames_throttled` counts valid images skipped by frame admission.
+
 ## Goals
 
 - Keep the encoder boundary a process boundary, so failure and cleanup stay structural.

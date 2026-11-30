@@ -103,6 +103,14 @@ Detached viewers lose influence immediately. A silent viewer ages out and recove
 requires a fresh low-loss report from at least one viewer. REMB alone can cap or lower the
 target. The rate holds when all feedback expires.
 
+Optional `min_framerate` adds frame-rate adaptation. The worker admits frames at the input rate
+multiplied by the accepted bitrate divided by the configured ceiling, rounded up and clamped to
+the minimum. Frame admission uses a monotonic clock, so the observed rate also depends on
+available input and encoder load. It keeps the same input caps, output geometry, RTP track, and
+encoder. At reduced rates a GOP can take longer in wall-clock time. Leave the field absent to
+use the input rate throughout. The adaptive worker reports `targetFramerate`, `inputFrames`,
+and `throttledFrames` independently of invalid input or appsrc queue drops.
+
 Use `encoder.adaptive.policy` to override the following defaults.
 
 | Field | Default | Meaning |

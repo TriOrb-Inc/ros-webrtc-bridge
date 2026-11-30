@@ -6,6 +6,7 @@ import random
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 # The worker reserves stdout for its private protocol. Restore it for the test runner.
 stdout_fd = os.dup(1)
@@ -66,6 +67,58 @@ class MediaWorkerTest(unittest.TestCase):
         result = worker.probe(track())
         self.assertEqual(result['profile_idc'], 66)
         self.assertLessEqual(result['level_idc'], 31)
+
+    def test_frame_admission_scales_and_returns_to_full_rate(self):
+        spec = track(4, 2)
+        spec['input']['framerate'] = 30
+        spec['encoder'].update(min_bitrate=64000, min_framerate=5)
+        encoder = worker.Encoder(spec, lambda _packet: None)
+        encoder.source = Source()
+        message = SimpleNamespace(encoding='bgr8', width=4, height=2,
+                                  is_bigendian=0, step=12, data=bytes(24))
+
+        def feed_window(start_us):
+            accepted = []
+            for index in range(30):
+                instant = start_us + index * 1_000_000 // 30
+                with patch.object(worker.GLib, 'get_monotonic_time', return_value=instant):
+                    if encoder.push(message):
+                        accepted.append(instant)
+            return accepted
+
+        try:
+            encoder.set_bitrate(550000)
+            self.assertEqual(encoder.target_framerate, 17)
+            normal = feed_window(0)
+            self.assertEqual(len(normal), 17)
+            self.assertEqual(normal[0], 0)
+            self.assertEqual(encoder.frames_throttled, 13)
+            encoder.set_bitrate(64000)
+            self.assertEqual(encoder.target_framerate, 5)
+            limited = feed_window(1_000_000)
+            self.assertEqual(len(limited), 5)
+            self.assertEqual(limited[0], 1_000_000)
+            self.assertEqual(encoder.frames_throttled, 38)
+            self.assertEqual(encoder.frames_invalid, 0)
+            self.assertEqual(encoder.frames_dropped, 0)
+            encoder.set_bitrate(1000000)
+            self.assertEqual(encoder.target_framerate, 30)
+            full = feed_window(2_000_000)
+            self.assertEqual(len(full), 30)
+            self.assertEqual(full[0], 2_000_000)
+            self.assertEqual(encoder.frames_in, 90)
+            self.assertEqual(encoder.frames_throttled, 38)
+        finally:
+            encoder.stop()
+
+    def test_frame_admission_rejects_invalid_worker_settings(self):
+        for settings in ({'min_framerate': 5}, {'min_framerate': True, 'min_bitrate': 64000},
+                         {'min_framerate': 15, 'min_bitrate': 64000}):
+            with self.subTest(settings=settings):
+                spec = track(4, 2)
+                spec['encoder'].update(settings)
+                with self.assertRaisesRegex(RuntimeError, 'adaptive framerate requires'):
+                    worker.Encoder(spec, lambda _packet: None)
 
     def test_openh264_changes_rate_without_interrupting_rtp(self):
         """Measure the RTP output before and after a live target change on detailed frames."""

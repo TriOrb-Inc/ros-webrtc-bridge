@@ -107,6 +107,10 @@ export function createWorkerFactory(port: WorkerPort): MediaSourceFactory {
         // Stats are diagnostics only. Older workers may omit them without breaking fixed rate video.
         if (event.op === 'stats' && validCounter(event.bitrate) && validCounter(event.rtp_bytes)) {
           stats = { bitrate: event.bitrate, rtpBytes: event.rtp_bytes };
+          if (validCounter(event.target_framerate) && validCounter(event.frames_in) && validCounter(event.frames_throttled)) {
+            stats = { ...stats, targetFramerate: event.target_framerate,
+              inputFrames: event.frames_in, throttledFrames: event.frames_throttled };
+          }
         }
       });
       const readPacket = onPacket === undefined ? undefined : frames(onPacket);
@@ -173,6 +177,8 @@ function specification(binding: VideoBinding): Record<string, unknown> {
     ...(binding.output === undefined ? {} : { output: { ...binding.output } }),
     encoder: { backend: binding.encoder.backend, bitrate: binding.encoder.bitrate,
       keyframe_interval: binding.encoder.keyframeInterval, profile: binding.encoder.profile,
-      ...(binding.encoder.adaptive === undefined ? {} : { min_bitrate: binding.encoder.adaptive.minBitrate }) },
+      ...(binding.encoder.adaptive === undefined ? {} : { min_bitrate: binding.encoder.adaptive.minBitrate }),
+      ...(binding.encoder.adaptive?.minFramerate === undefined ? {} :
+        { min_framerate: binding.encoder.adaptive.minFramerate }) },
   };
 }
