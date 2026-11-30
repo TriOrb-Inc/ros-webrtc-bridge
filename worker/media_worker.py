@@ -157,7 +157,6 @@ class Encoder:
                 or not self.min_bitrate <= self.bitrate <= self.max_bitrate):
             raise RuntimeError('initial bitrate requires adaptive bitrate and must be within its bounds')
         startup_spec = {**spec, 'encoder': {**spec['encoder'], 'bitrate': self.bitrate}}
-        self._update_frame_admission()
         # leaky-type=downstream drops the oldest frame rather than blocking the ROS callback: a late
         # frame is worth less than the next one.
         description = (
@@ -180,6 +179,9 @@ class Encoder:
                 raise RuntimeError(f'{backend} does not declare a writable bitrate in PLAYING state')
             if not prop.minimum <= self.min_bitrate < self.max_bitrate <= prop.maximum:
                 raise RuntimeError(f'{backend} does not support the configured adaptive bitrate bounds')
+        if 'initial_bitrate' in spec['encoder'] and self.element.get_property('bitrate') != self.bitrate:
+            raise RuntimeError('encoder did not accept the initial bitrate')
+        self._update_frame_admission()
         self.source = self.pipeline.get_by_name('src')
         self.pipeline.get_by_name('sink').connect('new-sample', self._on_sample)
         self.failure = None
