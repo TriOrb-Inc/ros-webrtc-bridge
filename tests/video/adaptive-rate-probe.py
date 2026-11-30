@@ -14,7 +14,9 @@ width, height, fps = 640, 480, 30
 frame_size = width * height * 3
 assert len(raw) % frame_size == 0
 results = []
-for name, initial in [('static64', 64000), ('runtime64', 1200000)]:
+cases = [('static64', 64000, 1), ('runtime64', 1200000, 1),
+         ('static64_10fps', 64000, 3), ('static64_5fps', 64000, 6)]
+for name, initial, stride in cases:
     settings = {
         'input': {'encoding': 'rgb8', 'width': width, 'height': height, 'framerate': fps},
         'encoder': {'backend': 'l4t_v4l2', 'bitrate': initial, 'min_bitrate': 64000,
@@ -35,7 +37,8 @@ for name, initial in [('static64', 64000), ('runtime64', 1200000)]:
             offset = index % (len(raw) // frame_size) * frame_size
             image = SimpleNamespace(encoding='rgb8', width=width, height=height, is_bigendian=0,
                                     step=width * 3, data=raw[offset:offset + frame_size])
-            assert encoder.push(image)
+            if index % stride == 0:
+                assert encoder.push(image)
             next_frame = started + (index + 1) / fps
             while time.monotonic() < next_frame:
                 worker.GLib.MainContext.default().iteration(False)
@@ -49,7 +52,7 @@ for name, initial in [('static64', 64000), ('runtime64', 1200000)]:
             if encoder.element.find_property(key):
                 value = encoder.element.get_property(key)
                 properties[key] = value if isinstance(value, (str, int, bool, float)) else str(value)
-        results.append({'case': name, 'measurementSeconds': elapsed,
+        results.append({'case': name, 'inputFramesPerSecond': fps / stride, 'measurementSeconds': elapsed,
                         'measuredRtpBytes': encoder.rtp_bytes - first_bytes,
                         'measuredRtpPackets': encoder.packets - first_packets,
                         'actualRtpBps': (encoder.rtp_bytes - first_bytes) * 8 / elapsed,
