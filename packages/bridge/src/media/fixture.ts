@@ -1,3 +1,4 @@
+import { payloadBounds } from './packetization.js';
 import type { MediaSource, MediaSourceFactory, Schedule } from './types.js';
 
 /** One decodable unit: the packets sharing an RTP timestamp, plus how long to hold them on screen. */
@@ -55,7 +56,9 @@ function parse(fixture: Buffer): Recording {
     const type = packet[RTP_HEADER_BYTES] & 0x1f;
     // Parameter sets precede every IDR in this recording, so an SPS marks a point a decoder can join
     // at. Whole-frame NAL units carry their type directly; fragments carry it in the FU header.
-    const keyframe = carriesSps(packet.subarray(RTP_HEADER_BYTES));
+    const bounds = payloadBounds(packet);
+    if (bounds === undefined) throw new Error('invalid RTP header or payload in recording');
+    const keyframe = carriesSps(packet.subarray(...bounds));
     const current = frames[frames.length - 1];
     if (current !== undefined && current.timestamp === timestamp) {
       current.packets.push(packet);
