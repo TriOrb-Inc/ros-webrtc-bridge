@@ -124,6 +124,9 @@ class Encoder:
         backend = spec['encoder']['backend']
         if backend not in BACKENDS:
             raise RuntimeError(f'no chain is implemented for backend {backend}')
+        aggregate_mode = os.environ.get('BRIDGE_VIDEO_RTP_AGGREGATION', 'zero-latency')
+        if aggregate_mode not in ('none', 'zero-latency', 'max-stap'):
+            raise RuntimeError('BRIDGE_VIDEO_RTP_AGGREGATION must be none, zero-latency or max-stap')
         image = spec['input']
         gst_format, self.bytes_per_pixel = ENCODINGS[image['encoding']]
         self.encoding_name = image['encoding']
@@ -143,7 +146,7 @@ class Encoder:
             f'! {BACKENDS[backend](spec)} '
             # config-interval=-1 repeats SPS/PPS with every IDR so a viewer can join at any keyframe.
             f'! h264parse config-interval=-1 '
-            f'! rtph264pay pt=96 config-interval=-1 aggregate-mode=zero-latency mtu={spec.get("mtu", 1200)} '
+            f'! rtph264pay pt=96 config-interval=-1 aggregate-mode={aggregate_mode} mtu={spec.get("mtu", 1200)} '
             f'! appsink name=sink sync=false emit-signals=true max-buffers=16 drop=false')
         self.pipeline = Gst.parse_launch(description)
         self.source = self.pipeline.get_by_name('src')
@@ -240,6 +243,7 @@ def probe(spec):
         loop_deadline = GLib.get_monotonic_time() + spec.get('probe_timeout_ms', 5000) * 1000
         for _ in range(PROBE_FRAMES):
             encoder.source.emit('push-buffer', Gst.Buffer.new_wrapped(blank))
+        encoder.source.emit('end-of-stream')
         while not packets and GLib.get_monotonic_time() < loop_deadline and encoder.failure is None:
             GLib.MainContext.default().iteration(False)
         if encoder.failure is not None:
@@ -282,8 +286,20 @@ def _first_parameter_set(packets):
         if not payload:
             continue
         kind = payload[0] & 0x1F
+        if kind == 24:  # STAP-A carries length-prefixed NAL units.
+            offset = 1
+            while offset + 2 <= len(payload):
+                size = int.from_bytes(payload[offset:offset + 2], 'big')
+                offset += 2
+                if size == 0 or offset + size > len(payload):
+                    break
+                nal = payload[offset:offset + size]
+                if (nal[0] & 0x1F) == 7 and size >= 4:
+                    return nal[1], nal[2], nal[3]
+                offset += size
+            continue
         # A whole SPS carries its fields directly; a fragmented one carries them after the FU header.
-        body = payload[1:] if kind == 7 else payload[2:] if kind == 28 and (payload[1] & 0x1F) == 7 else None
+        body = payload[1:] if kind == 7 else payload[2:] if kind == 28 and len(payload) >= 2 and (payload[1] & 0x1F) == 7 else None
         if body is not None and len(body) >= 3:
             return body[0], body[1], body[2]
     return None

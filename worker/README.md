@@ -60,6 +60,8 @@ wider than a row is repacked to the caps, because aligning rows is what many cam
 says so on stderr when it exceeds the level browsers commonly offer, naming `output` as the way down.
 Measuring beats computing it from the specification tables, because encoders differ.
 
+`BRIDGE_VIDEO_RTP_AGGREGATION` sets the live H.264 RTP payloader mode. The default is `zero-latency`. Use `max-stap` to aggregate more same-timestamp NAL units at the cost of up to one frame of extra delay, or `none` for separate NAL packets. Each mode respects the RTP MTU.
+
 **The probe proves the encoder, not the configuration.** It pushes blank frames through the real
 pipeline, requires at least one RTP packet, and parses the SPS to check that the encoder produced the
 profile that was asked for. An element that registers but cannot encode on this host is caught before

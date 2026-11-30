@@ -21,6 +21,7 @@ After ament/colcon installation, `ros2 run ros_webrtc_bridge ros_webrtc_bridge` 
 | `BRIDGE_VIDEO_SCOPES` | Empty | Comma-separated allowed `video_tracks.*.access.subscribe_scope` values |
 | `BRIDGE_VIDEO_FIXTURE` | Unset | Path to the RTP recording replayed by the `fixture` backend; required when a track selects it |
 | `BRIDGE_VIDEO_WORKER` | Installed `worker/media_worker.py` | Media worker program for the GStreamer backends. The launcher names the installed copy; set this only to substitute another implementation of the [worker contract](../../../../worker/README.md) |
+| `BRIDGE_VIDEO_RTP_AGGREGATION` | `zero-latency` | Live GStreamer RTP aggregation: `none`, `zero-latency`, or `max-stap`. The last can add one frame of latency. |
 | `BRIDGE_VIDEO_WORKER_COMMAND` | `python3` | Interpreter used to run the worker |
 | `BRIDGE_NODE_NAME` | `ros_webrtc_gateway` | ROS node name |
 | `BRIDGE_ROS_ARGS` | `[]` | JSON string array of ROS arguments, including remaps |
