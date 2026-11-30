@@ -221,7 +221,9 @@ and display gaps. The 150 kbit/s run correctly fails its weak-phase positive-fra
 An isolated production-worker probe, with the same raw input, no network and zero keyframe
 requests, measured 392,684 bit/s for a static 64 kbit/s target and 396,727 bit/s after a live
 1.2 Mbit/s → 64 kbit/s update. Each case used 4 s warmup and 8 s measurement. Both read back
-64 kbit/s; their peak-bitrate properties were 64 kbit/s and 1.2 Mbit/s respectively. Excess output
+64 kbit/s; their peak-bitrate properties were 64 kbit/s and 1.2 Mbit/s respectively. Using the same 64 kbit/s startup target and sampling every third or sixth
+source frame reduced emitted RTP to 155 kbit/s at 10 fps and 92 kbit/s at 5 fps, respectively.
+Excess output
 therefore existed at startup too; these measurements do not identify a general driver floor.
 `adaptive-rate-probe.py` reproduces the worker part when mounted as `/run/probe.py` in the source
 image with the same `hardwareArgs()` mounts, no network, and the retained input directory mounted
