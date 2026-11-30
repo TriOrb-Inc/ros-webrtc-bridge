@@ -28,20 +28,30 @@ async function loadInstrumentedModule(name) {
 }
 
 async function samplePeers() {
-  return Promise.all([...peers].map(async ([peer, { id, channels }]) => ({
-    id,
-    state: peer.connectionState,
-    iceState: peer.iceConnectionState,
-    channels: [...channels.values()].map(channel => ({
-      label: channel.label,
-      state: channel.readyState,
-      bufferedAmount: channel.bufferedAmount,
-    })),
-    videoSenders: (await Promise.all(peer.getSenders().filter(sender => sender.kind === 'video')
-      .map(async sender => {
-        const sample = [...(await sender.getStats()).values()].find(entry => entry.type === 'outbound-rtp');
-        if (!sample) return undefined;
-        return {
+  return Promise.all([...peers].map(async ([peer, { id, channels }]) => {
+    const stats = await peer.getStats();
+    const entries = [...stats.values()];
+    const transport = entries.find(entry => entry.type === 'transport' && entry.selectedCandidatePairId);
+    const pair = stats.get(transport?.selectedCandidatePairId);
+    return {
+      id,
+      state: peer.connectionState,
+      iceState: peer.iceConnectionState,
+      dtlsState: transport?.dtlsState,
+      candidatePair: pair && {
+        id: pair.id,
+        consentRequestsSent: pair.consentRequestsSent,
+        responsesReceived: pair.responsesReceived,
+        bytesSent: pair.bytesSent,
+        bytesReceived: pair.bytesReceived,
+      },
+      channels: [...channels.values()].map(channel => ({
+        label: channel.label,
+        state: channel.readyState,
+        bufferedAmount: channel.bufferedAmount,
+      })),
+      videoSenders: entries.filter(entry => entry.type === 'outbound-rtp' && entry.kind === 'video')
+        .map(sample => ({
           ssrc: sample.ssrc,
           packetsSent: sample.packetsSent,
           payloadBytesSent: sample.bytesSent,
@@ -50,9 +60,9 @@ async function samplePeers() {
           retransmittedPayloadBytesSent: sample.retransmittedBytesSent ?? 0,
           nackCount: sample.nackCount ?? 0,
           pliCount: sample.pliCount ?? 0,
-        };
-      }))).filter(Boolean),
-  })));
+        })),
+    };
+  }));
 }
 
 const app = await launch(process.env, loadInstrumentedModule);
