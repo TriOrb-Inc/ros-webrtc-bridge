@@ -351,6 +351,13 @@ all-or-nothing. Without `video_tracks` the bridge is byte-identical to a DataCha
 deployment: offers containing `m=video` are rejected, `video.*` operations stay unknown, and
 `welcome` gains no `video` key.
 
+The optional [RTP packetization and pacing settings](../packages/bridge/src/app/README.md)
+apply to video at the source before RTP numbering and fan-out. Pacing budgets complete access
+units using estimated wire bytes, spaces initial media sends, and skips dependent units when the
+queue is full until the next usable keyframe. This can delay or interrupt displayed video while
+leaving the ROS and DataChannel scheduling paths independent. The budget is per source and does
+not account for peer retransmissions, feedback, or aggregate traffic across viewers.
+
 ### Negotiation
 
 The browser remains the offerer. It may include receive-only `m=video` sections alongside the single

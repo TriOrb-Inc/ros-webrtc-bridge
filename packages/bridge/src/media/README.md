@@ -81,3 +81,9 @@ start deadline and the PLI rate limit are tested at exact boundaries rather than
 - [Video control operations](../router/README.md) - `video.subscribe`, `video.unsubscribe`, `video.state`.
 - [Transport](../transport/types.d.ts) - `VideoSlot`, the per-peer sink this plane writes into.
 - [Design](../../../../docs/design.md) - negotiated contracts and verified scope.
+
+Set `BRIDGE_VIDEO_RTP_AGGREGATION=zero-latency` to enable H.264 RTP aggregation on the live GStreamer backends. The payloader can combine small NAL units within an access unit up to the RTP MTU without waiting for a later frame. The fixture backend recognizes SPS carried in a STAP-A packet when selecting a join point.
+
+Set `BRIDGE_VIDEO_RTP_PARAMETER_SETS=standalone` to isolate leading SPS/PPS from STAP-A for both live streams and fixture replay. Subsequent NAL units keep their order and share a packet when possible. Splitting preserves the marker on the final packet only, and the shared video source assigns continuous RTP sequence numbers before fan-out. This option adds packets around keyframes without adding a frame buffer.
+
+Optional RTP pacing limits the rate of initial video sends for each source. It admits complete access units using the remaining serialization budget and spaces accepted RTP packets across the event loop. When a unit exceeds the budget, the source skips it and dependent frames until a marked unit containing SPS, PPS, and IDR fits. Use a budget that accommodates a complete IDR and a video rate below the measured link capacity to leave room for commands, feedback and retransmissions. Frame delivery can be delayed or interrupted by the queue policy. Recovery after a sender-side discard waits for the next periodic keyframe or an independently requested keyframe. Multiple tracks and viewers increase total link demand.

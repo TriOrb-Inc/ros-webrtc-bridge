@@ -103,7 +103,13 @@ test('loads the replay recording named by the environment', async () => {
   const { env } = await deployment(source);
   // The recording is read from the environment like the TLS material; startup then stops at the
   // native loader, which this test refuses to provide.
-  await assert.rejects(launch(env, async () => { throw new Error('native unavailable'); }), new Error('native unavailable'));
+  const unavailable = async () => { throw new Error('native unavailable'); };
+  await assert.rejects(launch(env, unavailable), /native unavailable/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '185' }, unavailable), /native unavailable/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '401' }, unavailable), /invalid_video_rtp_pacing/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '185', BRIDGE_VIDEO_RTP_MAX_QUEUE_MS: '1001' },
+    unavailable), /invalid_video_rtp_pacing/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PARAMETER_SETS: 'invalid' }, unavailable), /invalid_video_parameter_sets/);
 });
 
 test('serves a configured track through the real startup path', async () => {
@@ -121,7 +127,7 @@ test('serves a configured track through the real startup path', async () => {
     },
     QoS: class {}, MessageIntrospector: class { get schema() { return definition; } },
   };
-  const app = await launch(env, async (name: string) => name === 'rclnodejs' ? { default: rcl }
+  const app = await launch({ ...env, BRIDGE_VIDEO_RTP_PARAMETER_SETS: 'standalone' }, async (name: string) => name === 'rclnodejs' ? { default: rcl }
     : { ...t.media, RTCPeerConnection: class { constructor() { peer = Object.assign(fakePeer(), { addTransceiver: t.peer.addTransceiver }); return peer; } } });
   assert.deepEqual(app.videoDiagnostics(), [{ track: 'front', backend: 'fixture', state: 'idle', viewers: 0, packets: 0, keyframeRequests: 0 }]);
   // A real offer carrying one receive-only section reaches werift through the CLI's own wiring.

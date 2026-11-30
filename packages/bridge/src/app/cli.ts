@@ -6,6 +6,8 @@ import { isIP } from 'node:net';
 import { createRclnodejsBackend, type RclModule } from '../ros/rclnodejs.js';
 import { spawn } from 'node:child_process';
 import { createFixtureFactory, createWorkerFactory, timerSchedule } from '../media/index.js';
+import { withRtpPacing } from '../media/pacer.js';
+import { withStandaloneParameterSets } from '../media/packetization.js';
 import type { MediaSourceFactory, WorkerPort, WorkerProcess } from '../media/types.js';
 import type { MediaTrack, Peer, VideoSlot } from '../transport/types.js';
 import { startApp } from './runtime.js';
@@ -227,6 +229,19 @@ export async function launch(env: NodeJS.ProcessEnv, loader: typeof loadModule =
   if (env.BRIDGE_VIDEO_WORKER !== undefined) {
     const factory = createWorkerFactory(workerPort(env.BRIDGE_VIDEO_WORKER_COMMAND ?? 'python3', [env.BRIDGE_VIDEO_WORKER]));
     for (const backend of ['l4t_v4l2', 'openh264']) videoBackends[backend] = factory;
+  }
+  const parameterSets = env.BRIDGE_VIDEO_RTP_PARAMETER_SETS ?? 'unchanged';
+  if (parameterSets !== 'unchanged' && parameterSets !== 'standalone') throw new Error('invalid_video_parameter_sets');
+  if (parameterSets === 'standalone') {
+    for (const [name, factory] of Object.entries(videoBackends)) videoBackends[name] = withStandaloneParameterSets(factory);
+  }
+  if (env.BRIDGE_VIDEO_RTP_PACING_KBPS !== undefined) {
+    const kbps = numberOption(env.BRIDGE_VIDEO_RTP_PACING_KBPS, 0);
+    const queueMs = numberOption(env.BRIDGE_VIDEO_RTP_MAX_QUEUE_MS, 400);
+    if (kbps > 400 || queueMs > 1_000) throw new Error('invalid_video_rtp_pacing');
+    for (const [name, factory] of Object.entries(videoBackends)) {
+      videoBackends[name] = withRtpPacing(factory, { kbps, queueMs, clock: performance.now.bind(performance), schedule: timerSchedule });
+    }
   }
   const peerOptions = iceOptions(env);
   const settings = { credential, configSource, maxConfigBytes, subscribeTopics, publishScopes, videoScopes,
