@@ -49,7 +49,7 @@ export interface VideoEncoder {
   readonly backend: 'fixture' | 'l4t_v4l2' | 'openh264';
   /** Target rate in bits per second. Each backend converts to the unit its element expects. */
   readonly bitrate: number;
-  readonly adaptive?: Readonly<{ minBitrate: number; minFramerate?: number; policy?: AdaptiveVideoPolicy }>;
+  readonly adaptive?: Readonly<{ minBitrate: number; minFramerate?: number; framerateCurve?: 'proportional' | 'linear'; policy?: AdaptiveVideoPolicy }>;
   readonly keyframeInterval: number;
   readonly profile: 'constrained_baseline' | 'main' | 'high';
 }

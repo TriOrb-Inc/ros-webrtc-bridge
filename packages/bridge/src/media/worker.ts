@@ -179,6 +179,8 @@ function specification(binding: VideoBinding): Record<string, unknown> {
       keyframe_interval: binding.encoder.keyframeInterval, profile: binding.encoder.profile,
       ...(binding.encoder.adaptive === undefined ? {} : { min_bitrate: binding.encoder.adaptive.minBitrate }),
       ...(binding.encoder.adaptive?.minFramerate === undefined ? {} :
-        { min_framerate: binding.encoder.adaptive.minFramerate }) },
+        { min_framerate: binding.encoder.adaptive.minFramerate }),
+      ...(binding.encoder.adaptive?.framerateCurve === undefined ? {} :
+        { framerate_curve: binding.encoder.adaptive.framerateCurve }) },
   };
 }

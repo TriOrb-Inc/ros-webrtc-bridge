@@ -111,13 +111,31 @@ class MediaWorkerTest(unittest.TestCase):
         finally:
             encoder.stop()
 
+    def test_linear_frame_curve_responds_to_recovery_below_proportional_threshold(self):
+        spec = track(4, 2)
+        spec['input']['framerate'] = 30
+        spec['encoder'].update(bitrate=1200000, min_bitrate=64000, min_framerate=5,
+                               framerate_curve='linear')
+        encoder = worker.Encoder(spec, lambda _packet: None)
+        try:
+            for bitrate, expected in [(64000, 5), (64001, 6), (136412, 7),
+                                      (200000, 8), (264000, 10), (1200000, 30)]:
+                with self.subTest(bitrate=bitrate):
+                    encoder.set_bitrate(bitrate)
+                    self.assertEqual(encoder.target_framerate, expected)
+        finally:
+            encoder.stop()
+
     def test_frame_admission_rejects_invalid_worker_settings(self):
         for settings in ({'min_framerate': 5}, {'min_framerate': True, 'min_bitrate': 64000},
-                         {'min_framerate': 15, 'min_bitrate': 64000}):
+                         {'min_framerate': 15, 'min_bitrate': 64000},
+                         {'framerate_curve': 'linear', 'min_bitrate': 64000},
+                         {'framerate_curve': 'unknown', 'min_bitrate': 64000, 'min_framerate': 5},
+                         {'framerate_curve': 'linear', 'min_bitrate': 1000000, 'min_framerate': 5}):
             with self.subTest(settings=settings):
                 spec = track(4, 2)
                 spec['encoder'].update(settings)
-                with self.assertRaisesRegex(RuntimeError, 'adaptive framerate requires'):
+                with self.assertRaisesRegex(RuntimeError, 'adaptive framerate requires|framerate_curve requires|adaptive bitrate bounds'):
                     worker.Encoder(spec, lambda _packet: None)
 
     def test_openh264_changes_rate_without_interrupting_rtp(self):

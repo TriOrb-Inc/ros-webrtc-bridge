@@ -185,7 +185,7 @@ function videoEncoder(value: unknown, path: string, inputFramerate: number): Vid
   if (map.adaptive !== undefined) {
     const adaptivePath = path + '.encoder.adaptive';
     if (backend === 'fixture') throw new ConfigError(adaptivePath, 'requires a live encoder');
-    const options = record(map.adaptive, ['min_bitrate', 'min_framerate', 'policy'], adaptivePath);
+    const options = record(map.adaptive, ['min_bitrate', 'min_framerate', 'framerate_curve', 'policy'], adaptivePath);
     const minBitrate = positive(options.min_bitrate, adaptivePath + '.min_bitrate', true);
     if (minBitrate < descriptor.bitrate[0] || minBitrate >= bitrate) {
       throw new ConfigError(adaptivePath + '.min_bitrate', 'must be supported by the backend and below bitrate');
@@ -196,7 +196,13 @@ function videoEncoder(value: unknown, path: string, inputFramerate: number): Vid
     if (minFramerate !== undefined && minFramerate >= inputFramerate) {
       throw new ConfigError(adaptivePath + '.min_framerate', 'must be below the input framerate');
     }
-    adaptive = Object.freeze({ minBitrate, policy, ...(minFramerate !== undefined && { minFramerate }) });
+    const framerateCurve = options.framerate_curve === undefined ? undefined :
+      choice(options.framerate_curve, ['proportional', 'linear'], adaptivePath + '.framerate_curve');
+    if (framerateCurve !== undefined && minFramerate === undefined) {
+      throw new ConfigError(adaptivePath + '.framerate_curve', 'requires min_framerate');
+    }
+    adaptive = Object.freeze({ minBitrate, policy, ...(minFramerate !== undefined && { minFramerate }),
+      ...(framerateCurve !== undefined && { framerateCurve }) });
   }
   return Object.freeze({ codec: 'h264', backend, bitrate, ...(adaptive && { adaptive }), keyframeInterval: positive(map.keyframe_interval, `${path}.encoder.keyframe_interval`, true), profile });
 }

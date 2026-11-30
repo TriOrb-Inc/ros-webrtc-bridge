@@ -140,6 +140,10 @@ class Encoder:
         self.frames_throttled = 0
         self.input_framerate = self.target_framerate = image['framerate']
         self.min_framerate = spec['encoder'].get('min_framerate')
+        self.framerate_curve = spec['encoder'].get('framerate_curve', 'proportional')
+        if self.framerate_curve not in ('proportional', 'linear') or (
+                'framerate_curve' in spec['encoder'] and self.min_framerate is None):
+            raise RuntimeError('framerate_curve requires min_framerate and must be proportional or linear')
         self.next_frame_at_us = None
         if self.min_framerate is not None and (
                 type(self.min_framerate) is not int or not 1 <= self.min_framerate < self.input_framerate
@@ -167,7 +171,7 @@ class Encoder:
             required = int(GObject.ParamFlags.WRITABLE) | Gst.PARAM_MUTABLE_PLAYING
             if prop is None or prop.flags & required != required:
                 raise RuntimeError(f'{backend} does not declare a writable bitrate in PLAYING state')
-            if not prop.minimum <= self.min_bitrate <= self.max_bitrate <= prop.maximum:
+            if not prop.minimum <= self.min_bitrate < self.max_bitrate <= prop.maximum:
                 raise RuntimeError(f'{backend} does not support the configured adaptive bitrate bounds')
         self.source = self.pipeline.get_by_name('src')
         self.pipeline.get_by_name('sink').connect('new-sample', self._on_sample)
@@ -228,8 +232,14 @@ class Encoder:
             raise RuntimeError('encoder did not accept the target bitrate')
         self.bitrate = bitrate
         if self.min_framerate is not None:
-            scaled_rate = (self.input_framerate * bitrate + self.max_bitrate - 1) // self.max_bitrate
-            target_framerate = max(self.min_framerate, scaled_rate)
+            if self.framerate_curve == 'linear':
+                bitrate_range = self.max_bitrate - self.min_bitrate
+                fps_range = self.input_framerate - self.min_framerate
+                delta = fps_range * (bitrate - self.min_bitrate)
+                target_framerate = self.min_framerate + (delta + bitrate_range - 1) // bitrate_range
+            else:
+                scaled_rate = (self.input_framerate * bitrate + self.max_bitrate - 1) // self.max_bitrate
+                target_framerate = max(self.min_framerate, scaled_rate)
             if target_framerate != self.target_framerate:
                 self.next_frame_at_us = None
                 self.target_framerate = target_framerate

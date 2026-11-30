@@ -103,9 +103,13 @@ Detached viewers lose influence immediately. A silent viewer ages out and recove
 requires a fresh low-loss report from at least one viewer. REMB alone can cap or lower the
 target. The rate holds when all feedback expires.
 
-Optional `min_framerate` adds frame-rate adaptation. The worker admits frames at the input rate
-multiplied by the accepted bitrate divided by the configured ceiling, rounded up and clamped to
-the minimum. Frame admission uses a monotonic clock, so the observed rate also depends on
+Optional `min_framerate` adds frame-rate adaptation. The default `framerate_curve: proportional`
+scales the input rate by the accepted bitrate divided by its ceiling, rounded up and clamped to
+the minimum. Opt in to `framerate_curve: linear` to interpolate between the configured
+bitrate/frame-rate floors and the full-rate targets, rounding up to whole frames per second.
+This can increase frame admission sooner during recovery at the same bitrate cap. Whole-FPS
+quantization may add one frame per second even for a small target increase near the floor. The
+controller's receiver budget and loss guards apply to both curves. Frame admission uses a monotonic clock, so the observed rate also depends on
 available input and encoder load. It keeps the same input caps, output geometry, RTP track, and
 encoder. At reduced rates a GOP can take longer in wall-clock time. Leave the field absent to
 use the input rate throughout. The adaptive worker reports `targetFramerate`, `inputFrames`,

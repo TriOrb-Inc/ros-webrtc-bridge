@@ -89,7 +89,7 @@ accepted. `stats.rtp_bytes` is the cumulative size of produced RTP packets inclu
 before network sends. The stream's measured bitrate depends on image content and encoder rate control.
 
 Optional `encoder.min_framerate` enables input admission at the current accepted bitrate
-divided by the ceiling, scaled to the nominal input rate and clamped to the configured minimum.
+divided by the ceiling, scaled to the nominal input rate and clamped to the configured minimum. Optional `encoder.framerate_curve: linear` interpolates from the configured minima to the ceilings before rounding up. The default is `proportional`.
 The worker drops excess valid ROS frames before copying them into appsrc. It keeps negotiated
 caps and geometry and continues the running RTP stream. With this setting, `stats.target_framerate`
 holds the frame rate cap, `stats.frames_in` counts all received images, and
