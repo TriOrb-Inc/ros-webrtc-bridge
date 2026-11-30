@@ -1,3 +1,4 @@
+import type { AdaptiveFeedbackSnapshot } from './adaptive-bitrate.js';
 import type { VideoBinding, VideoSettings } from '../config/types.js';
 
 /** Lifecycle of one configured source, as reported to subscribed clients. Never carries a cause. */
@@ -74,6 +75,7 @@ export interface VideoDiagnostics {
   readonly targetBitrate?: number;
   readonly encoderStats?: EncoderStats;
   readonly lossReports?: number;
+  readonly adaptiveFeedback?: AdaptiveFeedbackSnapshot;
   readonly bandwidthReports?: number;
 }
 

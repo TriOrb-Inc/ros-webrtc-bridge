@@ -58,9 +58,10 @@ export class VideoSource {
   /** Report counters for internal diagnostics. No input; returns a snapshot without paths or payloads. */
   get diagnostics(): VideoDiagnostics {
     const encoderStats = this.source?.encoderStats?.();
+    const adaptiveFeedback = this.adaptive?.feedbackDiagnostics;
     return { track: this.options.binding.name, backend: this.options.binding.encoder.backend,
       state: this.phase, viewers: this.viewers.size, packets: this.packets, keyframeRequests: this.keyframeRequests,
-      ...this.adaptive?.diagnostics, ...(encoderStats && { encoderStats }) };
+      ...this.adaptive?.diagnostics, ...(adaptiveFeedback && { adaptiveFeedback }), ...(encoderStats && { encoderStats }) };
   }
 
   /**
