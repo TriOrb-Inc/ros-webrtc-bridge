@@ -7,10 +7,23 @@ const [directory, arm = 'adaptive'] = process.argv.slice(2);
 assert(directory && ['adaptive', 'fixed'].includes(arm), 'Usage: node adaptive-receipt-analyze.mjs RUN [adaptive|fixed]');
 const read = name => readFile(join(directory, name), 'utf8');
 const json = async name => JSON.parse(await read(name));
-const { source, browser } = await json('clock-observations.json');
-const offset = source.offsetMs - browser.offsetMs;
-const uncertainty = source.uncertaintyMs + browser.uncertaintyMs + 2; // Include millisecond rounding.
-assert(Number.isFinite(offset) && Number.isFinite(uncertainty) && uncertainty >= 2);
+const observations = [await json('clock-observations.json')];
+try {
+  observations.push(await json('clock-end-observations.json'));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+// Cover both endpoint observations when available. Assume no intervening wall-clock jumps.
+const bounds = observations.map(({ source, browser }) => {
+  const center = source.offsetMs - browser.offsetMs;
+  const radius = source.uncertaintyMs + browser.uncertaintyMs + 2; // Millisecond rounding.
+  assert(Number.isFinite(center) && Number.isFinite(radius) && radius >= 2);
+  return [center - radius, center + radius];
+});
+const minOffset = Math.min(...bounds.map(b => b[0]));
+const maxOffset = Math.max(...bounds.map(b => b[1]));
+const offset = (maxOffset + minOffset) / 2;
+const uncertainty = (maxOffset - minOffset) / 2;
 const phases = await json(arm + '-phases.json');
 const receipts = new Map();
 for (const record of await json(arm + '-ros-receipts.json')) {
