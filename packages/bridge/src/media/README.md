@@ -81,3 +81,5 @@ start deadline and the PLI rate limit are tested at exact boundaries rather than
 - [Video control operations](../router/README.md) - `video.subscribe`, `video.unsubscribe`, `video.state`.
 - [Transport](../transport/types.d.ts) - `VideoSlot`, the per-peer sink this plane writes into.
 - [Design](../../../../docs/design.md) - negotiated contracts and verified scope.
+
+The live GStreamer backends use H.264 RTP zero-latency aggregation. The payloader can combine small NAL units within an access unit up to the RTP MTU without waiting for a later frame. The fixture backend recognizes SPS carried in a STAP-A packet when selecting a join point.

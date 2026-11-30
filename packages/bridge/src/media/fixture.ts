@@ -8,9 +8,29 @@ interface Frame {
 }
 
 const RTP_HEADER_BYTES = 12;
+const STAP_A = 24;
 const FU_A = 28;
 const NAL_SPS = 7;
 const CLOCK_HZ = 90000;
+
+/** Find an SPS in single-NAL, fragmented, or aggregated packets. */
+function carriesSps(payload: Buffer): boolean {
+  const type = payload[0] & 0x1f;
+  if (type === FU_A) return (payload[1] & 0x1f) === NAL_SPS;
+  if (type !== STAP_A) return type === NAL_SPS;
+  let offset = 1;
+  let hasSps = false;
+  while (offset < payload.length) {
+    if (offset + 2 > payload.length) throw new Error('truncated STAP-A NAL size in RTP recording');
+    const size = payload.readUInt16BE(offset);
+    offset += 2;
+    if (size === 0 || offset + size > payload.length) throw new Error('invalid STAP-A NAL size in RTP recording');
+    hasSps ||= (payload[offset] & 0x1f) === NAL_SPS;
+    offset += size;
+  }
+  if (payload.length === 1) throw new Error('empty STAP-A packet in RTP recording');
+  return hasSps;
+}
 
 /** A parsed recording: frames in playback order plus the indices a decoder can join at. */
 interface Recording {
@@ -35,13 +55,13 @@ function parse(fixture: Buffer): Recording {
     const type = packet[RTP_HEADER_BYTES] & 0x1f;
     // Parameter sets precede every IDR in this recording, so an SPS marks a point a decoder can join
     // at. Whole-frame NAL units carry their type directly; fragments carry it in the FU header.
-    const original = type === FU_A ? packet[RTP_HEADER_BYTES + 1] & 0x1f : type;
+    const keyframe = carriesSps(packet.subarray(RTP_HEADER_BYTES));
     const current = frames[frames.length - 1];
     if (current !== undefined && current.timestamp === timestamp) {
       current.packets.push(packet);
-      current.keyframe ||= original === NAL_SPS;
+      current.keyframe ||= keyframe;
     } else {
-      frames.push({ packets: [packet], keyframe: original === NAL_SPS, timestamp });
+      frames.push({ packets: [packet], keyframe, timestamp });
     }
   }
   if (frames.length === 0 || !frames.some(frame => frame.keyframe)) throw new Error('fixture contains no keyframe');

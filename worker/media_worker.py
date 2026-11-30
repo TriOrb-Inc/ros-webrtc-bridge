@@ -143,7 +143,7 @@ class Encoder:
             f'! {BACKENDS[backend](spec)} '
             # config-interval=-1 repeats SPS/PPS with every IDR so a viewer can join at any keyframe.
             f'! h264parse config-interval=-1 '
-            f'! rtph264pay pt=96 config-interval=-1 mtu={spec.get("mtu", 1200)} '
+            f'! rtph264pay pt=96 config-interval=-1 aggregate-mode=zero-latency mtu={spec.get("mtu", 1200)} '
             f'! appsink name=sink sync=false emit-signals=true max-buffers=16 drop=false')
         self.pipeline = Gst.parse_launch(description)
         self.source = self.pipeline.get_by_name('src')

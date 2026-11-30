@@ -133,3 +133,24 @@ test('finds keyframes inside fragmented units', async () => {
   fragment[13] = 0x80 | 7;
   await createFixtureFactory(framed(fragment), clockwork().schedule)(binding()).probe();
 });
+
+test('finds an SPS inside STAP-A and seeks to the aggregated keyframe', async () => {
+  const aggregate = Buffer.concat([
+    packet(6000, 24).subarray(0, 13),
+    Buffer.from([0, 1, 6, 0, 1, 7, 0, 1, 8, 0, 1, 5]),
+  ]);
+  const p = player(Buffer.concat([framed(packet(0, 7)), framed(packet(3000, 1)), framed(aggregate)]));
+  await p.source.probe();
+  await p.start();
+  p.source.requestKeyframe();
+  p.time.advance(34);
+  assert.equal(p.packets[1][12] & 0x1f, 24);
+});
+
+test('rejects incomplete STAP-A recordings before playback', async () => {
+  const header = packet(0, 24).subarray(0, 13);
+  for (const [bytes, error] of [[[], /empty/], [[0], /truncated/], [[0, 0], /invalid/], [[0, 2, 7], /invalid/]] as const) {
+    const p = player(framed(Buffer.concat([header, Buffer.from(bytes)])));
+    await assert.rejects(p.source.probe(), error);
+  }
+});
