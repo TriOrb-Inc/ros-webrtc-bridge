@@ -163,6 +163,33 @@ test('keeps a keyframe request harmless when no worker is running', () => {
   assert.deepEqual(p.sent, []);
 });
 
+test('sends adaptive bounds and updates the running worker in bits per second', async () => {
+  const p = port();
+  const track = binding({ encoder: { ...binding().encoder, adaptive: { minBitrate: 200000 } } });
+  const source = createWorkerFactory(p.value)(track);
+  source.setBitrate?.(250000);
+  assert.deepEqual(p.sent, []);
+
+  const starting = source.start(() => {}, () => {});
+  p.say(READY);
+  await starting;
+  assert.equal(JSON.parse(p.sent[0]).spec.encoder.min_bitrate, 200000);
+  assert.equal(source.encoderStats?.(), undefined);
+  source.setBitrate?.(250000);
+  assert.deepEqual(JSON.parse(p.sent.at(-1)!), { v: 1, op: 'set_bitrate', bitrate: 250000 });
+  p.say(`${JSON.stringify({ v: 1, op: 'stats', bitrate: 250000, rtp_bytes: 22000 })}\n`);
+  assert.deepEqual(source.encoderStats?.(), { bitrate: 250000, rtpBytes: 22000 });
+  for (const counter of [1.5, -1, '22000']) {
+    p.say(`${JSON.stringify({ v: 1, op: 'stats', bitrate: counter, rtp_bytes: 44000 })}\n`);
+    assert.deepEqual(source.encoderStats?.(), { bitrate: 250000, rtpBytes: 22000 });
+  }
+  p.say(`${JSON.stringify({ v: 1, op: 'stats', bitrate: 250000, rtp_bytes: -1 })}\n`);
+  assert.deepEqual(source.encoderStats?.(), { bitrate: 250000, rtpBytes: 22000 });
+  await source.stop();
+  source.setBitrate?.(200000);
+  assert.deepEqual(JSON.parse(p.sent.at(-1)!), { v: 1, op: 'shutdown' });
+});
+
 test('does not report an exit we asked for as a failure', async () => {
   // A worker leaving because the last viewer did is the normal case. Reporting it drove the source
   // to `failed` after it had already stopped, and could stop a replacement started in the meantime.

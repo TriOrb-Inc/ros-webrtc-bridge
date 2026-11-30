@@ -3,6 +3,12 @@ import type { VideoBinding, VideoSettings } from '../config/types.js';
 /** Lifecycle of one configured source, as reported to subscribed clients. Never carries a cause. */
 export type VideoState = 'starting' | 'active' | 'idle' | 'failed';
 
+/** Last worker sample. RTP bytes are cumulative for the pipeline lifetime, before network sends. */
+export interface EncoderStats {
+  readonly bitrate: number;
+  readonly rtpBytes: number;
+}
+
 /**
  * One encoder implementation behind the platform-neutral seam. Everything specific to a backend -
  * GStreamer element names, device nodes, bitrate units - lives on the far side of this interface.
@@ -21,6 +27,10 @@ export interface MediaSource {
   start(onPacket: (packet: Buffer) => void, onFailed: () => void): Promise<void>;
   /** Ask for an IDR, e.g. after RTCP PLI or when a viewer joins mid-stream. */
   requestKeyframe(): void;
+  /** Set the live encoder target in bits per second. Backend refusal fails the source. */
+  setBitrate?(bitrate: number): void;
+  /** Return the last encoder sample, or undefined before the first report. */
+  encoderStats?(): EncoderStats | undefined;
   /** Release the encoder, ROS subscription and any child process. Safe to call repeatedly. */
   stop(): Promise<void>;
 }
@@ -60,6 +70,11 @@ export interface VideoDiagnostics {
   readonly viewers: number;
   readonly packets: number;
   readonly keyframeRequests: number;
+  /** Latest target requested by the controller, in bits per second. */
+  readonly targetBitrate?: number;
+  readonly encoderStats?: EncoderStats;
+  readonly lossReports?: number;
+  readonly bandwidthReports?: number;
 }
 
 /** One running worker process, reduced to what supervision needs. Injected so tests spawn nothing. */

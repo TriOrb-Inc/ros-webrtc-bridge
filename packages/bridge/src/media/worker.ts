@@ -1,5 +1,5 @@
 import type { VideoBinding } from '../config/types.js';
-import type { MediaSource, MediaSourceFactory, WorkerPort, WorkerProcess } from './types.js';
+import type { EncoderStats, MediaSource, MediaSourceFactory, WorkerPort, WorkerProcess } from './types.js';
 
 const CONTRACT_VERSION = 1;
 const MAX_LINE_BYTES = 8192;
@@ -60,6 +60,7 @@ function frames(onPacket: (packet: Buffer) => void): (chunk: Buffer) => void {
 export function createWorkerFactory(port: WorkerPort): MediaSourceFactory {
   return (binding: VideoBinding): MediaSource => {
     let child: WorkerProcess | undefined;
+    let stats: EncoderStats | undefined;
     // Set the moment a stop is requested, and consulted by every failure path. Without it the normal
     // shutdown of the last viewer's worker reports a failure after the fact, which drives the source
     // to `failed` and - if a new viewer already started a replacement - stops that replacement.
@@ -76,6 +77,7 @@ export function createWorkerFactory(port: WorkerPort): MediaSourceFactory {
       onFailed?: () => void): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
       const worker = port.spawn(binding, onPacket !== undefined);
       child = worker;
+      stats = undefined;
       stopping = false;
       let settled = false;
       /** Settle once and report a failure after settling. @param error Reason @returns void */
@@ -102,6 +104,10 @@ export function createWorkerFactory(port: WorkerPort): MediaSourceFactory {
         if (event.op === 'probe_result' || event.op === 'started') {
           if (!settled) { settled = true; resolve(event); }
         }
+        // Stats are diagnostics only. Older workers may omit them without breaking fixed rate video.
+        if (event.op === 'stats' && validCounter(event.bitrate) && validCounter(event.rtp_bytes)) {
+          stats = { bitrate: event.bitrate, rtpBytes: event.rtp_bytes };
+        }
       });
       const readPacket = onPacket === undefined ? undefined : frames(onPacket);
       worker.onOutput(chunk => { try { readEvent(chunk); } catch (error) { fail(error as Error); } });
@@ -124,6 +130,14 @@ export function createWorkerFactory(port: WorkerPort): MediaSourceFactory {
       requestKeyframe() {
         child?.send(JSON.stringify({ v: CONTRACT_VERSION, op: 'force_keyframe' }) + '\n');
       },
+      /** Send an in-place rate update. @param bitrate Target in bits per second. @returns void. */
+      setBitrate(bitrate) {
+        child?.send(JSON.stringify({ v: CONTRACT_VERSION, op: 'set_bitrate', bitrate }) + '\n');
+      },
+      /** Return the worker's last accepted bitrate and number of RTP bytes produced. */
+      encoderStats() {
+        return stats;
+      },
       /** End the worker process. No input; returns a completion Promise. Safe to call repeatedly. */
       async stop() {
         const worker = child;
@@ -134,6 +148,15 @@ export function createWorkerFactory(port: WorkerPort): MediaSourceFactory {
       },
     };
   };
+}
+
+/**
+ * Validate a diagnostic counter received from the worker.
+ * @param value e.g. received number 150000.
+ * @returns True for a nonnegative safe integer.
+ */
+function validCounter(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 /**
@@ -149,6 +172,7 @@ function specification(binding: VideoBinding): Record<string, unknown> {
     input: { ...binding.input },
     ...(binding.output === undefined ? {} : { output: { ...binding.output } }),
     encoder: { backend: binding.encoder.backend, bitrate: binding.encoder.bitrate,
-      keyframe_interval: binding.encoder.keyframeInterval, profile: binding.encoder.profile },
+      keyframe_interval: binding.encoder.keyframeInterval, profile: binding.encoder.profile,
+      ...(binding.encoder.adaptive === undefined ? {} : { min_bitrate: binding.encoder.adaptive.minBitrate }) },
   };
 }

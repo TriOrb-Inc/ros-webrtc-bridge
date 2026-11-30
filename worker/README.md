@@ -76,9 +76,17 @@ the listener opens.
 | stderr | Human-readable diagnostics, relayed to the bridge log |
 | fd 3 | RTP, RFC 4571 framed as `<uint16 big-endian length><packet>` |
 
-Control messages are `probe`, `start`, `force_keyframe` and `shutdown`. Events are `probe_result`,
-`started`, `stats`, `failed` and `stopped`. Every message carries `v: 1`; a worker speaking another
-version is refused rather than tolerated. A replacement worker only has to honour this contract.
+Control messages are `probe`, `start`, `force_keyframe`, `set_bitrate` and `shutdown`. Events are
+`probe_result`, `started`, `stats`, `failed` and `stopped`. Every message carries `v: 1`. A replacement
+worker must honour this contract and reject unsupported versions.
+
+For adaptive tracks, the worker receives `encoder.min_bitrate` and uses `encoder.bitrate` as the
+initial target and ceiling. It checks that the encoder bitrate property declares itself writable
+in PLAYING state. `set_bitrate` carries the new integer `bitrate` in bits per second. The worker
+applies the newest pending target without restarting the pipeline or requesting a keyframe. An
+out-of-range or refused target fails the source. `stats.bitrate` reports the last target the encoder
+accepted. `stats.rtp_bytes` is the cumulative size of produced RTP packets including the RTP headers,
+before network sends. The stream's measured bitrate depends on image content and encoder rate control.
 
 ## Goals
 

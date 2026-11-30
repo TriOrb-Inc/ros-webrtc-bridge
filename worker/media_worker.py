@@ -34,7 +34,7 @@ os.dup2(2, 1)
 import gi  # noqa: E402
 
 gi.require_version('Gst', '1.0')
-from gi.repository import GLib, Gst  # noqa: E402
+from gi.repository import GLib, GObject, Gst  # noqa: E402
 
 CONTRACT_VERSION = 1
 MAX_LINE_BYTES = 8192
@@ -81,7 +81,7 @@ def l4t_v4l2(spec):
     # nvvidconv resizes in hardware, so scaling this chain costs nothing extra.
     return ('videoconvert ! video/x-raw,format=I420 ! nvvidconv '
             f'! video/x-raw(memory:NVMM),format=I420{_scaled_caps(spec)} '
-            f'! nvv4l2h264enc bitrate={encoder["bitrate"]} iframeinterval={encoder["keyframe_interval"]} '
+            f'! nvv4l2h264enc name=encoder bitrate={encoder["bitrate"]} iframeinterval={encoder["keyframe_interval"]} '
             f'idrinterval={encoder["keyframe_interval"]} profile={L4T_PROFILE[encoder["profile"]]} '
             'insert-sps-pps=true')
 
@@ -95,7 +95,7 @@ def openh264(spec):
     encoder = spec['encoder']
     scale = '! videoscale ' if spec.get('output') else ''
     return (f'videoconvert {scale}! video/x-raw,format=I420{_scaled_caps(spec)} '
-            f'! openh264enc bitrate={encoder["bitrate"]} gop-size={encoder["keyframe_interval"]} complexity=low')
+            f'! openh264enc name=encoder bitrate={encoder["bitrate"]} gop-size={encoder["keyframe_interval"]} complexity=low')
 
 
 BACKENDS = {'l4t_v4l2': l4t_v4l2, 'openh264': openh264}
@@ -136,6 +136,7 @@ class Encoder:
         self.gst_step = (self.expected_step + 3) & ~3
         self.on_packet = on_packet
         self.frames_in = self.frames_invalid = self.frames_dropped = self.packets = 0
+        self.rtp_bytes = 0
         # leaky-type=downstream drops the oldest frame rather than blocking the ROS callback: a late
         # frame is worth less than the next one.
         description = (
@@ -149,6 +150,17 @@ class Encoder:
             f'! rtph264pay pt=96 config-interval=-1 aggregate-mode={aggregate_mode} mtu={spec.get("mtu", 1200)} '
             f'! appsink name=sink sync=false emit-signals=true max-buffers=16 drop=false')
         self.pipeline = Gst.parse_launch(description)
+        self.element = self.pipeline.get_by_name('encoder')
+        self.bitrate = self.max_bitrate = spec['encoder']['bitrate']
+        self.min_bitrate = spec['encoder'].get('min_bitrate')
+        if self.min_bitrate is not None:
+            # Treat absent PLAYING mutability as a probe failure instead of restarting an active stream.
+            prop = self.element.find_property('bitrate')
+            required = int(GObject.ParamFlags.WRITABLE) | Gst.PARAM_MUTABLE_PLAYING
+            if prop is None or prop.flags & required != required:
+                raise RuntimeError(f'{backend} does not declare a writable bitrate in PLAYING state')
+            if not prop.minimum <= self.min_bitrate <= self.max_bitrate <= prop.maximum:
+                raise RuntimeError(f'{backend} does not support the configured adaptive bitrate bounds')
         self.source = self.pipeline.get_by_name('src')
         self.pipeline.get_by_name('sink').connect('new-sample', self._on_sample)
         self.failure = None
@@ -170,6 +182,7 @@ class Encoder:
         ok, info = buffer.map(Gst.MapFlags.READ)
         if ok:
             self.packets += 1
+            self.rtp_bytes += buffer.get_size()
             self.on_packet(bytes(info.data))
             buffer.unmap(info)
         return Gst.FlowReturn.OK
@@ -190,6 +203,22 @@ class Encoder:
         event = Gst.Event.new_custom(Gst.EventType.CUSTOM_DOWNSTREAM,
                                      Gst.Structure.new_empty('GstForceKeyUnit'))
         self.source.send_event(event)
+
+    def set_bitrate(self, bitrate):
+        """Update the running encoder target in place. @param bitrate: e.g. 500000 bps.
+
+        @returns: None. Raises if the update is disabled, invalid or refused.
+        """
+        if self.min_bitrate is None:
+            raise RuntimeError('adaptive bitrate is disabled for this encoder')
+        if type(bitrate) is not int or not self.min_bitrate <= bitrate <= self.max_bitrate:
+            raise RuntimeError('worker bitrate request is outside the configured bounds')
+        # Preserve the stream and its current GOP. Requesting an IDR here would add a burst
+        # on exactly the link that may already be congested.
+        self.element.set_property('bitrate', bitrate)
+        if self.element.get_property('bitrate') != bitrate:
+            raise RuntimeError('encoder did not accept the target bitrate')
+        self.bitrate = bitrate
 
     def push(self, message):
         """Validate one ROS image and hand it to the encoder.
@@ -337,9 +366,12 @@ def run(track, spec, rtp):
     emit(op='started', track=track, payload_type=96)
 
     stopping = threading.Event()
+    bitrate_lock = threading.Lock()
+    pending_bitrate = None
 
     def control():
         """Apply bridge commands until the stream ends. @returns: None."""
+        nonlocal pending_bitrate
         for line in sys.stdin:
             if len(line) > MAX_LINE_BYTES:
                 emit(op='failed', track=track, cause='control line too long')
@@ -350,6 +382,11 @@ def run(track, spec, rtp):
                 break
             if message['op'] == 'force_keyframe':
                 encoder.request_keyframe()
+            elif message['op'] == 'set_bitrate':
+                # Keep only the newest target during a backlog. The main loop owns property writes
+                # so updates are serialized with encoder teardown and stats.
+                with bitrate_lock:
+                    pending_bitrate = message
             elif message['op'] in ('stop', 'shutdown'):
                 break
         stopping.set()
@@ -360,6 +397,10 @@ def run(track, spec, rtp):
     try:
         while not stopping.is_set():
             rclpy.spin_once(node, timeout_sec=0.1)
+            with bitrate_lock:
+                update, pending_bitrate = pending_bitrate, None
+            if update is not None:
+                encoder.set_bitrate(update.get('bitrate'))
             # The bus watch is attached to the default GLib context, which nothing else here drives.
             # Without this the pipeline can fail asynchronously - the encoder losing its device, say -
             # and the worker would keep emitting healthy-looking stats over frozen video.
@@ -373,7 +414,8 @@ def run(track, spec, rtp):
             if now - reported >= 1.0:
                 reported = now
                 emit(op='stats', track=track, frames_in=encoder.frames_in, frames_invalid=encoder.frames_invalid,
-                     frames_dropped=encoder.frames_dropped, rtp_out=encoder.packets)
+                     frames_dropped=encoder.frames_dropped, rtp_out=encoder.packets,
+                     bitrate=encoder.bitrate, rtp_bytes=encoder.rtp_bytes)
     finally:
         encoder.stop()
         node.destroy_node()

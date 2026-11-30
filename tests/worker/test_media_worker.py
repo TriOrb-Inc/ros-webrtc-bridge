@@ -2,6 +2,8 @@
 import importlib.util
 import os
 from pathlib import Path
+import random
+import time
 from types import SimpleNamespace
 import unittest
 
@@ -64,6 +66,49 @@ class MediaWorkerTest(unittest.TestCase):
         result = worker.probe(track())
         self.assertEqual(result['profile_idc'], 66)
         self.assertLessEqual(result['level_idc'], 31)
+
+    def test_openh264_changes_rate_without_interrupting_rtp(self):
+        """Measure the RTP output before and after a live target change on detailed frames."""
+        width, height = 320, 240
+        spec = track(width, height)
+        spec['encoder']['min_bitrate'] = 150000
+        packets = []
+        encoder = worker.Encoder(spec, packets.append)
+        noise = random.Random(825)
+        texture = [noise.randbytes((width + 32) * 3) for _ in range(height)]
+        message = SimpleNamespace(encoding='bgr8', width=width, height=height,
+                                  is_bigendian=0, step=width * 3, data=None)
+
+        def measure():
+            """Feed 60 changing frames and return the sizes of RTP packets in the last 30."""
+            for i in range(60):
+                shift = (i % 32) * 3
+                message.data = b''.join(row[shift:shift + message.step] for row in texture)
+                self.assertTrue(encoder.push(message))
+                time.sleep(1 / 15)
+                if i == 29:
+                    start = len(packets)
+            tail = packets[start:]
+            self.assertGreaterEqual(sum(1 for packet in tail if packet[1] & 0x80), 25)
+            return sum(map(len, tail))
+
+        try:
+            encoder.start()
+            with self.assertRaisesRegex(RuntimeError, 'outside the configured bounds'):
+                encoder.set_bitrate(149999)
+            print('Measuring OpenH264 RTP at 1000000 bps (4 seconds)', flush=True)
+            before = measure()
+            prior_sequence = int.from_bytes(packets[-1][2:4], 'big')
+            start = len(packets)
+            encoder.set_bitrate(150000)
+            self.assertEqual(encoder.bitrate, 150000)
+            print(f'First interval: {before} RTP bytes. Measuring at 150000 bps (4 seconds)', flush=True)
+            after = measure()
+            print(f'Second interval: {after} RTP bytes', flush=True)
+            self.assertEqual(int.from_bytes(packets[start][2:4], 'big'), (prior_sequence + 1) & 0xffff)
+            self.assertLess(after, before / 2, (before, after))
+        finally:
+            encoder.stop()
 
 
 if __name__ == '__main__':
