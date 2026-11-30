@@ -339,3 +339,49 @@ node tests/video/adaptive-receipt-analyze.mjs "$RUN_DIR"
 ```
 
 Set `RUN_DIR` to the capture directory printed by the host script.
+
+### RTP retransmission budget during a sudden bandwidth drop
+
+Two counterbalanced pairs used one Chromium viewer, reliable DDS and DataChannel delivery,
+and a 10 Hz synthetic command/echo workload. A Jetson Orin NX encoded live 640×480 RGB8 ROS
+images from a repeated four-second, 30 fps `testsrc2` clip. The adaptive encoder started at
+1,200 kbit/s with a 64 kbit/s floor, a linear 5–30 fps frame-admission curve, and a 30-frame
+keyframe interval. Use this encoder configuration in the track definition.
+
+```yaml
+encoder:
+  codec: h264
+  backend: l4t_v4l2
+  bitrate: 1200000
+  keyframe_interval: 30
+  profile: constrained_baseline
+  adaptive:
+    min_bitrate: 64000
+    min_framerate: 5
+    framerate_curve: linear
+```
+
+Set `BRIDGE_VIDEO_RTP_AGGREGATION=max-stap` and `BRIDGE_VIDEO_RTP_PARAMETER_SETS=standalone`.
+Leave original RTP pacing unset. Run the control with `BRIDGE_VIDEO_RTP_RETRANSMIT_KBPS`
+unset, then set it to `32` for the budget arm. Repeat in reverse order using fresh sessions.
+After the encoder sends more than 350 kbit/s and the browser displays more than 10 fps
+for 10 s, cap both directions of that browser's link at 250 kbit/s with 40-packet queues.
+Hold the cap for 30 s, then remove it and observe the first 45 s of recovery. The actual
+capped intervals were about 30.9 s including the time to remove the cap. Record command
+IDs at the isolated ROS echo subscriber and measure echo RTT on the browser's monotonic
+clock. The [benchmark launcher](adaptive-launch.mjs) records per-peer RTP, ICE and
+DataChannel counters when started with `BENCH_RTP_DIAGNOSTICS=1`.
+
+| Pair order | RTP repair budget | Capped ROS receipts / sent | Capped echoes ≤100 ms / sent | Capped display (fps) | Recovery echoes ≤100 ms / sent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Unset | 215/309 | 0/309 | 0.71 | 0/450 |
+| 1 | 32 kbit/s | 295/309 | 238/309 | 5.18 | 449/450 |
+| 2 | 32 kbit/s | 301/309 | 230/309 | 5.05 | 450/450 |
+| 2 | Unset | 259/309 | 0/309 | 0.36 | 0/450 |
+
+Both budget arms retained ICE consent and received all 259 commands sent after the
+first five seconds under the cap. Neither budget arm returned an echo within 100 ms
+in those first five seconds. With the budget unset, both sessions failed to recover
+during the observation window. The budget bounds cached RTP repairs per peer. Original
+RTP still competes for bandwidth, and the results leave a measurable disruption at the
+bandwidth transition.
