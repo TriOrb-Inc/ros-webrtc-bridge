@@ -80,6 +80,19 @@ test('expires stale constraints, blocks recovery with no feedback and ramps afte
   assert.equal(controller.diagnostics.targetBitrate, 500000);
 });
 
+test('starts below ceiling, waits for feedback and resets to configured startup target', () => {
+  const controller = new AdaptiveBitrate<string>(64000, 1200000, undefined, 64000);
+  assert.equal(controller.diagnostics.targetBitrate, 64000);
+  controller.add('one', 0);
+  assert.equal(controller.tick(1000), undefined);
+  controller.observe('one', loss(1, 0), 1000);
+  assert.equal(controller.tick(1000), undefined);
+  controller.observe('one', loss(2, 0), 4000);
+  assert.equal(controller.tick(4000), 80000);
+  controller.reset();
+  assert.equal(controller.diagnostics.targetBitrate, 64000);
+});
+
 test('clamps targeted hints to the floor, ages expired pending loss, and handles sequence wrap', () => {
   const controller = new AdaptiveBitrate<string>(64000, 500000);
   controller.add('peer', 0);

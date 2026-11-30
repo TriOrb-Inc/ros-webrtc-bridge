@@ -165,7 +165,7 @@ test('keeps a keyframe request harmless when no worker is running', () => {
 
 test('sends adaptive bounds and updates the running worker in bits per second', async () => {
   const p = port();
-  const track = binding({ encoder: { ...binding().encoder, adaptive: { minBitrate: 200000, minFramerate: 5, framerateCurve: 'linear' } } });
+  const track = binding({ encoder: { ...binding().encoder, adaptive: { minBitrate: 200000, initialBitrate: 200000, minFramerate: 5, framerateCurve: 'linear' } } });
   const source = createWorkerFactory(p.value)(track);
   source.setBitrate?.(250000);
   assert.deepEqual(p.sent, []);
@@ -175,6 +175,7 @@ test('sends adaptive bounds and updates the running worker in bits per second', 
   await starting;
   assert.equal(JSON.parse(p.sent[0]).spec.encoder.min_bitrate, 200000);
   assert.equal(JSON.parse(p.sent[0]).spec.encoder.min_framerate, 5);
+  assert.equal(JSON.parse(p.sent[0]).spec.encoder.initial_bitrate, 200000);
   assert.equal(JSON.parse(p.sent[0]).spec.encoder.framerate_curve, 'linear');
   assert.equal(source.encoderStats?.(), undefined);
   source.setBitrate?.(250000);

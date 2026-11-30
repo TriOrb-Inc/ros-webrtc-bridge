@@ -126,6 +126,32 @@ class MediaWorkerTest(unittest.TestCase):
         finally:
             encoder.stop()
 
+    def test_initial_bitrate_sets_encoder_and_frame_rate_before_first_image(self):
+        spec = track(4, 2)
+        spec['input']['framerate'] = 30
+        spec['encoder'].update(bitrate=1200000, initial_bitrate=64000, min_bitrate=64000,
+                               min_framerate=5, framerate_curve='linear')
+        encoder = worker.Encoder(spec, lambda _packet: None)
+        try:
+            self.assertEqual(encoder.element.get_property('bitrate'), 64000)
+            self.assertEqual(encoder.target_framerate, 5)
+            encoder.set_bitrate(1200000)
+            self.assertEqual(encoder.element.get_property('bitrate'), 1200000)
+            self.assertEqual(encoder.target_framerate, 30)
+        finally:
+            encoder.stop()
+
+    def test_initial_bitrate_rejects_invalid_worker_settings(self):
+        for settings in ({'initial_bitrate': 64000},
+                         {'initial_bitrate': 63999, 'min_bitrate': 64000},
+                         {'initial_bitrate': 1000001, 'min_bitrate': 64000},
+                         {'initial_bitrate': True, 'min_bitrate': 64000}):
+            with self.subTest(settings=settings):
+                spec = track(4, 2)
+                spec['encoder'].update(settings)
+                with self.assertRaisesRegex(RuntimeError, 'initial bitrate requires'):
+                    worker.Encoder(spec, lambda _packet: None)
+
     def test_frame_admission_rejects_invalid_worker_settings(self):
         for settings in ({'min_framerate': 5}, {'min_framerate': True, 'min_bitrate': 64000},
                          {'min_framerate': 15, 'min_bitrate': 64000},

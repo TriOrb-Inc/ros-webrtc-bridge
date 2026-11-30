@@ -185,10 +185,15 @@ function videoEncoder(value: unknown, path: string, inputFramerate: number): Vid
   if (map.adaptive !== undefined) {
     const adaptivePath = path + '.encoder.adaptive';
     if (backend === 'fixture') throw new ConfigError(adaptivePath, 'requires a live encoder');
-    const options = record(map.adaptive, ['min_bitrate', 'min_framerate', 'framerate_curve', 'policy'], adaptivePath);
+    const options = record(map.adaptive, ['min_bitrate', 'initial_bitrate', 'min_framerate', 'framerate_curve', 'policy'], adaptivePath);
     const minBitrate = positive(options.min_bitrate, adaptivePath + '.min_bitrate', true);
     if (minBitrate < descriptor.bitrate[0] || minBitrate >= bitrate) {
       throw new ConfigError(adaptivePath + '.min_bitrate', 'must be supported by the backend and below bitrate');
+    }
+    const initialBitrate = options.initial_bitrate === undefined ? undefined :
+      positive(options.initial_bitrate, adaptivePath + '.initial_bitrate', true);
+    if (initialBitrate !== undefined && (initialBitrate < minBitrate || initialBitrate > bitrate)) {
+      throw new ConfigError(adaptivePath + '.initial_bitrate', 'must be between min_bitrate and bitrate');
     }
     const policy = options.policy === undefined ? ADAPTIVE_VIDEO_DEFAULTS : adaptivePolicy(options.policy, adaptivePath + '.policy');
     const minFramerate = options.min_framerate === undefined ? undefined :
@@ -201,7 +206,7 @@ function videoEncoder(value: unknown, path: string, inputFramerate: number): Vid
     if (framerateCurve !== undefined && minFramerate === undefined) {
       throw new ConfigError(adaptivePath + '.framerate_curve', 'requires min_framerate');
     }
-    adaptive = Object.freeze({ minBitrate, policy, ...(minFramerate !== undefined && { minFramerate }),
+    adaptive = Object.freeze({ minBitrate, policy, ...(initialBitrate !== undefined && { initialBitrate }), ...(minFramerate !== undefined && { minFramerate }),
       ...(framerateCurve !== undefined && { framerateCurve }) });
   }
   return Object.freeze({ codec: 'h264', backend, bitrate, ...(adaptive && { adaptive }), keyframeInterval: positive(map.keyframe_interval, `${path}.encoder.keyframe_interval`, true), profile });

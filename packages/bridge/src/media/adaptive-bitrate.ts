@@ -27,8 +27,9 @@ export class AdaptiveBitrate<Viewer> {
   private feedbackSnapshot?: AdaptiveFeedbackSnapshot;
 
   constructor(private readonly minimum: number, private readonly maximum: number,
-    private readonly policy: AdaptiveVideoPolicy = ADAPTIVE_VIDEO_DEFAULTS) {
-    this.bitrate = maximum;
+    private readonly policy: AdaptiveVideoPolicy = ADAPTIVE_VIDEO_DEFAULTS,
+    private readonly initial: number = maximum) {
+    this.bitrate = initial;
   }
 
   get tickMs(): number { return this.policy.tickMs; }
@@ -124,6 +125,6 @@ export class AdaptiveBitrate<Viewer> {
     this.viewers.clear();
     this.feedbackSnapshot = undefined;
     this.healthySince = undefined;
-    this.bitrate = this.maximum;
+    this.bitrate = this.initial;
   }
 }

@@ -211,6 +211,14 @@ test('validates opt-in adaptive bounds and optional policy for live video', () =
     return parseVideoConfig(JSON.stringify(value), topicsOf(value))!.tracks[0].encoder.adaptive;
   };
   assert.equal(parse({ min_bitrate: 64_000 })?.policy?.tickMs, 500);
+  assert.equal(parse({ min_bitrate: 64000 })?.initialBitrate, undefined);
+  for (const initial_bitrate of [64000, 95000, 4000000]) {
+    assert.equal(parse({ min_bitrate: 64000, initial_bitrate })?.initialBitrate, initial_bitrate);
+  }
+  for (const initial_bitrate of [63999, 4000001, 70000.5, '70000', true]) {
+    rejects(value => { value.video_tracks.front.encoder.adaptive = { min_bitrate: 64000, initial_bitrate }; },
+      'video_tracks.front.encoder.adaptive.initial_bitrate');
+  }
   const tuned = parse({ min_bitrate: 100_000, policy: { high_loss: 0.08, stale_ms: 4000 } });
   assert.equal(tuned?.minBitrate, 100_000);
   assert.equal(tuned?.policy?.highLoss, 0.08);

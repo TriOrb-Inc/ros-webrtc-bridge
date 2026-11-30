@@ -39,7 +39,7 @@ export class VideoSource {
   constructor(options: VideoSourceOptions) {
     this.options = options;
     const { adaptive, bitrate } = options.binding.encoder;
-    if (adaptive) this.adaptive = new AdaptiveBitrate(adaptive.minBitrate, bitrate, adaptive.policy);
+    if (adaptive) this.adaptive = new AdaptiveBitrate(adaptive.minBitrate, bitrate, adaptive.policy, adaptive.initialBitrate);
   }
 
   /**

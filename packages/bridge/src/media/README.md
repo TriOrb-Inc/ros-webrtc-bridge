@@ -91,7 +91,10 @@ Optional RTP pacing limits the rate of initial video sends for each source. It a
 ## Adaptive target bitrate
 
 For a live encoder, add `adaptive: { min_bitrate: 64000 }` to its `encoder` section. The
-configured `bitrate` remains both the initial rate and the ceiling. An adaptive track
+configured `bitrate` is the ceiling and the default startup target. Optional
+`encoder.adaptive.initial_bitrate` sets an initial integer target in bps between
+`min_bitrate` and the ceiling, inclusive. Frame admission uses this target before
+the worker encodes its first image. An adaptive track
 requires a backend whose bitrate property can be written while PLAYING, which the worker
 verifies during startup. The fixture backend has no encoder and does not accept this setting.
 

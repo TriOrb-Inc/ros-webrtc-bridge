@@ -149,6 +149,15 @@ class Encoder:
                 type(self.min_framerate) is not int or not 1 <= self.min_framerate < self.input_framerate
                 or spec['encoder'].get('min_bitrate') is None):
             raise RuntimeError('adaptive framerate requires a positive floor below the input rate and adaptive bitrate')
+        self.max_bitrate = spec['encoder']['bitrate']
+        self.min_bitrate = spec['encoder'].get('min_bitrate')
+        self.bitrate = spec['encoder'].get('initial_bitrate', self.max_bitrate)
+        if 'initial_bitrate' in spec['encoder'] and (
+                type(self.min_bitrate) is not int or type(self.bitrate) is not int
+                or not self.min_bitrate <= self.bitrate <= self.max_bitrate):
+            raise RuntimeError('initial bitrate requires adaptive bitrate and must be within its bounds')
+        startup_spec = {**spec, 'encoder': {**spec['encoder'], 'bitrate': self.bitrate}}
+        self._update_frame_admission()
         # leaky-type=downstream drops the oldest frame rather than blocking the ROS callback: a late
         # frame is worth less than the next one.
         description = (
@@ -156,15 +165,13 @@ class Encoder:
             f'leaky-type=downstream block=false '
             f'caps=video/x-raw,format={gst_format},width={self.width},height={self.height},'
             f'framerate={image["framerate"]}/1 '
-            f'! {BACKENDS[backend](spec)} '
+            f'! {BACKENDS[backend](startup_spec)} '
             # config-interval=-1 repeats SPS/PPS with every IDR so a viewer can join at any keyframe.
             f'! h264parse config-interval=-1 '
             f'! rtph264pay pt=96 config-interval=-1 aggregate-mode={aggregate_mode} mtu={spec.get("mtu", 1200)} '
             f'! appsink name=sink sync=false emit-signals=true max-buffers=16 drop=false')
         self.pipeline = Gst.parse_launch(description)
         self.element = self.pipeline.get_by_name('encoder')
-        self.bitrate = self.max_bitrate = spec['encoder']['bitrate']
-        self.min_bitrate = spec['encoder'].get('min_bitrate')
         if self.min_bitrate is not None:
             # Treat absent PLAYING mutability as a probe failure instead of restarting an active stream.
             prop = self.element.find_property('bitrate')
@@ -231,14 +238,17 @@ class Encoder:
         if self.element.get_property('bitrate') != bitrate:
             raise RuntimeError('encoder did not accept the target bitrate')
         self.bitrate = bitrate
+        self._update_frame_admission()
+
+    def _update_frame_admission(self):
         if self.min_framerate is not None:
             if self.framerate_curve == 'linear':
                 bitrate_range = self.max_bitrate - self.min_bitrate
                 fps_range = self.input_framerate - self.min_framerate
-                delta = fps_range * (bitrate - self.min_bitrate)
+                delta = fps_range * (self.bitrate - self.min_bitrate)
                 target_framerate = self.min_framerate + (delta + bitrate_range - 1) // bitrate_range
             else:
-                scaled_rate = (self.input_framerate * bitrate + self.max_bitrate - 1) // self.max_bitrate
+                scaled_rate = (self.input_framerate * self.bitrate + self.max_bitrate - 1) // self.max_bitrate
                 target_framerate = max(self.min_framerate, scaled_rate)
             if target_framerate != self.target_framerate:
                 self.next_frame_at_us = None

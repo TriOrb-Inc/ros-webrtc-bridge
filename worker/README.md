@@ -81,7 +81,8 @@ Control messages are `probe`, `start`, `force_keyframe`, `set_bitrate` and `shut
 worker must honour this contract and reject unsupported versions.
 
 For adaptive tracks, the worker receives `encoder.min_bitrate` and uses `encoder.bitrate` as the
-initial target and ceiling. It checks that the encoder bitrate property declares itself writable
+ceiling and default initial target. Optional `encoder.initial_bitrate` sets the
+startup pipeline bitrate and initial frame admission. It checks that the encoder bitrate property declares itself writable
 in PLAYING state. `set_bitrate` carries the new integer `bitrate` in bits per second. The worker
 applies the newest pending target without restarting the pipeline or requesting a keyframe. An
 out-of-range or refused target fails the source. `stats.bitrate` reports the last target the encoder
