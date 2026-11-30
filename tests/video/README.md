@@ -152,6 +152,7 @@ Clock observations bound phase alignment, with two-second edge trimming for comp
 | `ADAPTIVE_BACKEND` | `openh264` | `openh264` or `l4t_v4l2` |
 | `ADAPTIVE_WIDTH`, `ADAPTIVE_HEIGHT`, `ADAPTIVE_FPS` | `640`, `480`, `30` | Live ROS input geometry and rate |
 | `ADAPTIVE_BITRATE`, `ADAPTIVE_MIN_BITRATE` | `1200000`, `150000` | Encoder ceiling and adaptive floor, in bits per second |
+| `ADAPTIVE_INITIAL_BITRATE` | unset | Initial bitrate for the adaptive arm, in bits per second. When unset it starts at the ceiling. |
 | `ADAPTIVE_WEAK_KBPS` | `400` | Receive cap on the weak viewer, with a 40-packet queue |
 | `ADAPTIVE_DIRECTION` | `down` | `down`, `up` or `both`; up is container `eth0` egress, down is its host veth egress. Defaults preserve the original receive-only experiment |
 | `ADAPTIVE_WARMUP_MS` | `5000` | Warmup before the clean phase |

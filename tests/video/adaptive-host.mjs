@@ -28,6 +28,10 @@ function integer(name, fallback) {
 const width = integer('ADAPTIVE_WIDTH', 640), height = integer('ADAPTIVE_HEIGHT', 480);
 const fps = integer('ADAPTIVE_FPS', 30);
 const bitrate = integer('ADAPTIVE_BITRATE', 1200000), minimum = integer('ADAPTIVE_MIN_BITRATE', 150000);
+const initialBitrate = process.env.ADAPTIVE_INITIAL_BITRATE ? integer('ADAPTIVE_INITIAL_BITRATE', bitrate) : undefined;
+if (initialBitrate !== undefined) {
+  assert(initialBitrate >= minimum && initialBitrate <= bitrate, 'Initial bitrate must be within adaptive bounds');
+}
 const weakKbps = integer('ADAPTIVE_WEAK_KBPS', 400);
 const shapingDirection = process.env.ADAPTIVE_DIRECTION ?? 'down';
 assert(['down', 'up', 'both'].includes(shapingDirection), 'Invalid shaping direction');
@@ -134,7 +138,7 @@ try {
   await persist('conditions.json', { source: 'FFmpeg testsrc2 raw RGB, live ROS Image publication',
     width, height, fps, bitrate, minimum, weakKbps, warmupMs, cleanMs, weakMs, recoveryMs,
     bridgeImage, browserImage, backend,
-    minimumFps, framerateCurve, shapingDirection, commandHz: 10,
+    initialBitrate, minimumFps, framerateCurve, shapingDirection, commandHz: 10,
     feedback: 'native RTCP only; application topic messages carry command echo, not rate feedback' });
   const clocks = {};
   for (const [role, host] of [['source', sourceHost], ['browser', browserHost]]) {
@@ -148,6 +152,7 @@ try {
     const healthy = bridge + '-healthy', weak = bridge + '-weak';
     const config = structuredClone(common);
     if (adaptive) config.video_tracks.front.encoder.adaptive = { min_bitrate: minimum };
+    if (adaptive && initialBitrate !== undefined) config.video_tracks.front.encoder.adaptive.initial_bitrate = initialBitrate;
     if (adaptive && minimumFps) config.video_tracks.front.encoder.adaptive.min_framerate = minimumFps;
     if (adaptive && framerateCurve) config.video_tracks.front.encoder.adaptive.framerate_curve = framerateCurve;
     await upload(sourceHost, 'config.json', JSON.stringify(config));
