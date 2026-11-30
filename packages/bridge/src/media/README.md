@@ -82,7 +82,7 @@ start deadline and the PLI rate limit are tested at exact boundaries rather than
 - [Transport](../transport/types.d.ts) - `VideoSlot`, the per-peer sink this plane writes into.
 - [Design](../../../../docs/design.md) - negotiated contracts and verified scope.
 
-The live GStreamer backends use H.264 RTP zero-latency aggregation by default. The payloader can combine small NAL units within an access unit up to the RTP MTU without waiting for a later frame. The fixture backend recognizes SPS carried in a STAP-A packet when selecting a join point.
+Set `BRIDGE_VIDEO_RTP_AGGREGATION=zero-latency` to enable H.264 RTP aggregation on the live GStreamer backends. The payloader can combine small NAL units within an access unit up to the RTP MTU without waiting for a later frame. The fixture backend recognizes SPS carried in a STAP-A packet when selecting a join point.
 
 Set `BRIDGE_VIDEO_RTP_PARAMETER_SETS=standalone` to isolate leading SPS/PPS from STAP-A for both live streams and fixture replay. Subsequent NAL units keep their order and share a packet when possible. Splitting preserves the marker on the final packet only, and the shared video source assigns continuous RTP sequence numbers before fan-out. This option adds packets around keyframes without adding a frame buffer.
 

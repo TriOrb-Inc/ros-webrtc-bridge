@@ -240,7 +240,7 @@ export async function launch(env: NodeJS.ProcessEnv, loader: typeof loadModule =
     const queueMs = numberOption(env.BRIDGE_VIDEO_RTP_MAX_QUEUE_MS, 400);
     if (kbps > 400 || queueMs > 1_000) throw new Error('invalid_video_rtp_pacing');
     for (const [name, factory] of Object.entries(videoBackends)) {
-      videoBackends[name] = withRtpPacing(factory, { kbps, queueMs, clock: () => performance.now(), schedule: timerSchedule });
+      videoBackends[name] = withRtpPacing(factory, { kbps, queueMs, clock: performance.now.bind(performance), schedule: timerSchedule });
     }
   }
   const peerOptions = iceOptions(env);

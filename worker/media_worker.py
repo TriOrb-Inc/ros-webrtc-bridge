@@ -124,7 +124,7 @@ class Encoder:
         backend = spec['encoder']['backend']
         if backend not in BACKENDS:
             raise RuntimeError(f'no chain is implemented for backend {backend}')
-        aggregate_mode = os.environ.get('BRIDGE_VIDEO_RTP_AGGREGATION', 'zero-latency')
+        aggregate_mode = os.environ.get('BRIDGE_VIDEO_RTP_AGGREGATION', 'none')
         if aggregate_mode not in ('none', 'zero-latency', 'max-stap'):
             raise RuntimeError('BRIDGE_VIDEO_RTP_AGGREGATION must be none, zero-latency or max-stap')
         image = spec['input']

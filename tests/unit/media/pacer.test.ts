@@ -15,17 +15,18 @@ function packet(timestamp: number, sequence: number, payload: number[], marker =
 async function trial(queueMs = 250, kbps = 8) {
   const time = clockwork();
   const sent: number[] = [];
+  const lifecycle: string[] = [];
   let receive!: (value: Buffer) => void;
   let fail!: () => void;
   const create = withRtpPacing(() => ({
-    async probe() {},
+    async probe() { lifecycle.push('probed'); },
     async start(sink, onFailed) { receive = sink; fail = onFailed; },
-    requestKeyframe() {},
+    requestKeyframe() { lifecycle.push('keyframe'); },
     async stop() {},
   }), { ...time, kbps, queueMs });
   const source = create(binding());
   await source.start(value => sent.push(value.readUInt16BE(2)), () => {});
-  return { time, sent, source, push: receive, fail };
+  return { time, sent, source, push: receive, fail, lifecycle };
 }
 
 const key = [24, 0, 1, 7, 0, 1, 8, 0, 1, 5];
@@ -108,5 +109,37 @@ test('accounts for whole-millisecond timer intervals at the maximum configured r
   assert.deepEqual(sent, [1, 2]);
   time.advance(2);
   assert.deepEqual(sent, [1, 2, 3]);
+  await source.stop();
+});
+
+test('invalid H.264 fragments and aggregate boundaries cannot reopen video', async () => {
+  const { sent, push, source, lifecycle, time } = await trial();
+  await source.probe();
+  source.requestKeyframe();
+  assert.deepEqual(lifecycle, ['probed', 'keyframe']);
+  push(Buffer.alloc(10));
+  for (const [index, payload] of [
+    [28, 0x85],
+    [24, 0, 0],
+    [24, 0, 3, 5],
+    [24, 0],
+    [28, 0xc5, 1],
+    [28, 0x45, 2],
+  ].entries()) push(packet(index + 1, index, payload));
+  push(packet(8, 7, [28, 0x85, 1], false));
+  push(packet(8, 8, [28, 0x85, 2]));
+  push(packet(9, 9, [28, 0x85, 1], false));
+  push(packet(9, 10, [1]));
+  assert.deepEqual(sent, []);
+  push(packet(10, 11, [7], false));
+  push(packet(10, 12, [8], false));
+  push(packet(10, 13, [28, 0x85, 1], false));
+  push(packet(10, 14, [28, 0x05, 2], false));
+  push(packet(10, 15, [28, 0x45, 3]));
+  assert.deepEqual(sent, []);
+  // 307 ms does not fit this 250 ms queue. A compact keyframe can rejoin at the next timestamp.
+  push(packet(11, 16, key));
+  assert.deepEqual(sent, [16]);
+  time.advance(100);
   await source.stop();
 });

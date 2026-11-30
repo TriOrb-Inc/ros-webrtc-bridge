@@ -105,6 +105,10 @@ test('loads the replay recording named by the environment', async () => {
   // native loader, which this test refuses to provide.
   const unavailable = async () => { throw new Error('native unavailable'); };
   await assert.rejects(launch(env, unavailable), /native unavailable/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '185' }, unavailable), /native unavailable/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '401' }, unavailable), /invalid_video_rtp_pacing/);
+  await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PACING_KBPS: '185', BRIDGE_VIDEO_RTP_MAX_QUEUE_MS: '1001' },
+    unavailable), /invalid_video_rtp_pacing/);
   await assert.rejects(launch({ ...env, BRIDGE_VIDEO_RTP_PARAMETER_SETS: 'invalid' }, unavailable), /invalid_video_parameter_sets/);
 });
 
