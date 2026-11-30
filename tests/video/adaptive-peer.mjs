@@ -31,6 +31,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.exposeFunction('recordSession', session => writeFile('/tmp/adaptive-session.json', JSON.stringify(session)));
   await page.exposeFunction('recordSample', sample => appendFile('/tmp/adaptive-samples.jsonl', JSON.stringify(sample) + '\n'));
+  await page.exposeFunction('recordCommand', sample => appendFile('/tmp/adaptive-commands.jsonl', JSON.stringify(sample) + '\n'));
   await page.goto('http://127.0.0.1:' + server.address().port);
   const result = await page.evaluate(async duration => {
     const pc = new RTCPeerConnection({ iceServers: [] });
@@ -40,12 +41,24 @@ try {
     const channels = new Map();
     const messages = [];
     const outboundOps = [];
+    const commandPrefix = crypto.randomUUID();
+    const commands = new Map();
+    let commandTimer;
     for (const name of ['ros.control.v1', 'ros.reliable.v1', 'ros.realtime.v1']) {
       const channel = pc.createDataChannel(name, name === 'ros.realtime.v1'
         ? { ordered: false, maxRetransmits: 0 } : { ordered: true });
       channel.binaryType = 'arraybuffer';
-      channel.onmessage = event => messages.push(JSON.parse(typeof event.data === 'string'
-        ? event.data : new TextDecoder().decode(event.data)));
+      channel.onmessage = event => {
+        const message = JSON.parse(typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data));
+        messages.push(message);
+        if (message.op === 'message' && typeof message.data?.data === 'string') {
+          const command = commands.get(message.data.data);
+          if (command && command.ackEpochMs === undefined) {
+            command.ackEpochMs = Date.now(); command.rttMs = performance.now() - command.sentMonoMs;
+            window.recordCommand({ event: 'ack', ...command });
+          }
+        }
+      };
       channels.set(name, channel);
     }
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -77,7 +90,28 @@ try {
       if (!welcome.video?.some(t => t.track === 'front')) throw Error('Missing front track');
       send({ v: 1, op: 'video.subscribe', id: 'video-1', track: 'front' });
       await until(() => messages.some(m => m.op === 'video.subscribed'), 'Video subscribed');
-      await window.recordSession({ outboundOps: [...outboundOps], feedbackTransport: 'native RTCP', applicationRateFeedback: false });
+      send({ v: 1, op: 'subscribe', id: 'ack-sub', topic: '/adaptive/ack' });
+      await until(() => messages.some(m => m.op === 'subscribed' && m.id === 'ack-sub'), 'ACK subscribed');
+      const subscription = messages.find(m => m.op === 'subscribed' && m.id === 'ack-sub');
+      send({ v: 1, op: 'ready', stream_id: subscription.stream_id });
+      send({ v: 1, op: 'advertise', id: 'command-pub', topic: '/adaptive/command' });
+      await until(() => messages.some(m => m.op === 'advertised' && m.id === 'command-pub'), 'Command advertised');
+      const advertised = messages.find(m => m.op === 'advertised' && m.id === 'command-pub');
+      let sequence = 0;
+      commandTimer = setInterval(() => {
+        const seq = sequence++;
+        const id = commandPrefix + ':' + seq;
+        const command = { id, seq, sentEpochMs: Date.now(), sentMonoMs: performance.now() };
+        commands.set(id, command);
+        window.recordCommand({ event: 'sent', ...command });
+        try {
+          channels.get('ros.reliable.v1').send(JSON.stringify({ v: 1, op: 'publish', handle: advertised.handle,
+            epoch: advertised.epoch, seq: String(seq), data: { data: id } }));
+        } catch (error) { window.recordCommand({ event: 'send_error', ...command, error: String(error) }); }
+      }, 100);
+      await window.recordSession({ outboundOps: [...outboundOps], feedbackTransport: 'native RTCP',
+        applicationRateFeedback: false, commandHz: 10, commandTransport: 'reliable',
+        roundTrip: 'browser publish -> ROS subscription -> ROS ack publisher -> browser subscription' });
       let displayed = 0;
       const displayTimes = [];
       const displayedFrame = () => {
@@ -112,7 +146,7 @@ try {
         await wait(1000);
       }
       return { samples, outboundOps, videoStates: messages.filter(m => m.op === 'video.state').map(m => m.state) };
-    } finally { pc.close(); }
+    } finally { clearInterval(commandTimer); pc.close(); }
   }, duration);
   await writeFile(resultPath, JSON.stringify({ browser: browser.version(), errors, ...result }));
 } finally {

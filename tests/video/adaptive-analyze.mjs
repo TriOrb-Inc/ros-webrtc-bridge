@@ -25,6 +25,8 @@ async function clockCorrectionAt(root) {
 }
 const adaptiveClockCorrection = await clockCorrectionAt(directory);
 const referenceConditions = await json('conditions.json', fixedReference);
+assert.equal(conditions.shapingDirection ?? 'down', referenceConditions.shapingDirection ?? 'down', 'Reference shaping direction differs');
+assert.equal(conditions.commandHz ?? 0, referenceConditions.commandHz ?? 0, 'Reference command workload differs');
 // The fixed configuration has no adaptive floor, so its unused metadata may name a different minimum.
 const fixedConfig = await json('fixed-config.json', fixedReference);
 assert.equal(fixedConfig.video_tracks.front.encoder.adaptive, undefined, 'Reference must disable adaptation');
@@ -43,7 +45,8 @@ for (const treatment of ['fixed', 'adaptive']) {
   for (const peer of ['healthy', 'weak']) {
     const session = await json(treatment + '-' + peer + '-session.json', evidenceRoot);
     check(treatment + '/' + peer + '/no application feedback',
-      JSON.stringify(session.outboundOps) === JSON.stringify(['hello', 'video.subscribe']), session);
+      session.applicationRateFeedback === false && session.feedbackTransport === 'native RTCP' &&
+      session.outboundOps.every(op => ['hello', 'video.subscribe', 'subscribe', 'ready', 'advertise'].includes(op)), session);
     peers[peer] = await lines(treatment + '-' + peer + '-samples.jsonl', evidenceRoot);
   }
   const result = { phases: {}, senderSamples: sender.length };
@@ -69,6 +72,9 @@ for (const treatment of ['fixed', 'adaptive']) {
       acceptedMin: accepted.length ? Math.min(...accepted) : null,
       acceptedMax: accepted.length ? Math.max(...accepted) : null,
       emittedRtpBps: encoded,
+      nominalEncoderFramerates: [...new Set(selectedSender.map(s => s.tracks[0]?.encoderStats?.targetFramerate).filter(Number.isFinite))],
+      inputFramesDelta: selectedSender.at(-1)?.tracks[0]?.encoderStats?.inputFrames - selectedSender[0]?.tracks[0]?.encoderStats?.inputFrames,
+      throttledFramesDelta: selectedSender.at(-1)?.tracks[0]?.encoderStats?.throttledFrames - selectedSender[0]?.tracks[0]?.encoderStats?.throttledFrames,
       lossReports: selectedSender.at(-1)?.tracks[0]?.lossReports ?? null,
       bandwidthReports: selectedSender.at(-1)?.tracks[0]?.bandwidthReports ?? null,
       adaptiveFeedback: selectedSender.at(-1)?.tracks[0]?.adaptiveFeedback ?? null,

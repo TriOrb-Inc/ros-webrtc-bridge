@@ -29,10 +29,13 @@ const width = integer('ADAPTIVE_WIDTH', 640), height = integer('ADAPTIVE_HEIGHT'
 const fps = integer('ADAPTIVE_FPS', 30);
 const bitrate = integer('ADAPTIVE_BITRATE', 1200000), minimum = integer('ADAPTIVE_MIN_BITRATE', 150000);
 const weakKbps = integer('ADAPTIVE_WEAK_KBPS', 400);
+const shapingDirection = process.env.ADAPTIVE_DIRECTION ?? 'down';
+assert(['down', 'up', 'both'].includes(shapingDirection), 'Invalid shaping direction');
 const warmupMs = integer('ADAPTIVE_WARMUP_MS', 5000);
 const cleanMs = integer('ADAPTIVE_CLEAN_MS', 12000);
-const weakMs = integer('ADAPTIVE_WEAK_MS', 20000);
-const recoveryMs = integer('ADAPTIVE_RECOVERY_MS', 20000);
+const weakMs = integer('ADAPTIVE_WEAK_MS', 30000);
+const recoveryMs = integer('ADAPTIVE_RECOVERY_MS', 45000);
+const minimumFps = process.env.ADAPTIVE_MIN_FRAMERATE ? integer('ADAPTIVE_MIN_FRAMERATE', 5) : undefined;
 const treatments = (process.env.ADAPTIVE_TREATMENTS ?? 'fixed,adaptive').split(',');
 assert(treatments.length > 0 && new Set(treatments).size === treatments.length &&
   treatments.every(value => ['fixed', 'adaptive'].includes(value)), 'Invalid treatment selection');
@@ -78,9 +81,12 @@ const common = {
     max_channel_buffered_bytes: 65536,
     video: { max_tracks: 1, max_pipelines: 1, max_slots_per_peer: 1,
       max_width: width, max_height: height, max_framerate: fps } },
-  topics: { '/adaptive/status': { ros_type: 'std_msgs/msg/String', direction: 'ros_to_web',
-    ros_qos: { reliability: 'reliable', durability: 'volatile', history: 'keep_last', depth: 1 },
-    delivery: 'reliable', max_rate_hz: 1, queue: { policy: 'fifo', max_messages: 1 } } },
+  topics: Object.fromEntries(['command', 'ack'].map(name => ['/adaptive/' + name, {
+    ros_type: 'std_msgs/msg/String', direction: name === 'command' ? 'web_to_ros' : 'ros_to_web',
+    ros_qos: { reliability: 'reliable', durability: 'volatile', history: 'keep_last', depth: 100 },
+    delivery: 'reliable', max_rate_hz: 100, queue: { policy: 'fifo', max_messages: 100 },
+    ...(name === 'command' ? { access: { publish_scope: 'adaptive.command', exclusive_writer: false } } : {}),
+  }])),
   video: { start_timeout_ms: 15000, stop_grace_ms: 1000, retry_min_interval_ms: 5000, pli_min_interval_ms: 200 },
   video_tracks: { front: {
     ros_topic: '/adaptive/image_raw', ros_type: 'sensor_msgs/msg/Image',
@@ -109,7 +115,8 @@ try {
   await persist('conditions.json', { source: 'FFmpeg testsrc2 raw RGB, live ROS Image publication',
     width, height, fps, bitrate, minimum, weakKbps, warmupMs, cleanMs, weakMs, recoveryMs,
     bridgeImage, browserImage, backend,
-    feedback: 'native RTCP only; application sends hello and video.subscribe' });
+    minimumFps, shapingDirection, commandHz: 10,
+    feedback: 'native RTCP only; application topic messages carry command echo, not rate feedback' });
   const clocks = {};
   for (const [role, host] of [['source', sourceHost], ['browser', browserHost]]) {
     const before = Date.now();
@@ -122,11 +129,12 @@ try {
   await persist('clock-observations.json', clocks);
   const phaseNow = () => Date.now() + clocks.browser.offsetMs;
   for (const treatment of treatments) {
-    const adaptive = treatment === 'adaptive';
+    const adaptive = treatment !== 'fixed';
     const bridge = 'adaptive-' + runId + '-' + treatment;
     const healthy = bridge + '-healthy', weak = bridge + '-weak';
     const config = structuredClone(common);
     if (adaptive) config.video_tracks.front.encoder.adaptive = { min_bitrate: minimum };
+    if (adaptive && minimumFps) config.video_tracks.front.encoder.adaptive.min_framerate = minimumFps;
     await upload(sourceHost, 'config.json', JSON.stringify(config));
     await persist(treatment + '-config.json', config);
     const bootstrap = 'source /opt/ros/jazzy/setup.bash; ' +
@@ -139,7 +147,8 @@ try {
       ' -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e ROS_DOMAIN_ID=91' +
       ' -e BRIDGE_HOST=' + serverIp + ' -e BRIDGE_PORT=7443' +
       ' -e BRIDGE_CONFIG=/run/adaptive/config.json -e BRIDGE_TLS_KEY=/run/adaptive/key.pem' +
-      ' -e BRIDGE_TLS_CERT=/run/adaptive/cert.pem -e BRIDGE_VIDEO_SCOPES=video.front' +
+      ' -e BRIDGE_TLS_CERT=/run/adaptive/cert.pem -e BRIDGE_VIDEO_SCOPES=video.front -e BRIDGE_PUBLISH_SCOPES=adaptive.command' +
+      ' -e BRIDGE_SUBSCRIBE_TOPICS=/adaptive/ack' +
       ' -e BRIDGE_VIDEO_WORKER=/opt/bridge/worker/media_worker.py' +
       ' -e BRIDGE_VIDEO_RTP_AGGREGATION=max-stap -e BRIDGE_VIDEO_RTP_PARAMETER_SETS=standalone' +
       ' -e BRIDGE_ICE_PORT_MIN=40000 -e BRIDGE_ICE_PORT_MAX=40100' +
@@ -184,23 +193,33 @@ try {
       'for path in /sys/class/net/veth*/ifindex; do ' +
       '[ "$(cat "$path")" = "$index" ] && basename "$(dirname "$path")" && break; done');
     assert.match(peer, /^veth[a-zA-Z0-9]+$/);
-    await ssh(browserHost, 'sudo -n tc qdisc add dev ' + peer + ' root netem rate ' + weakKbps + 'kbit limit 40');
+    const pid = await ssh(browserHost, 'docker inspect -f ' + quote('{{.State.Pid}}') + ' ' + weak);
+    assert.match(pid, /^\d+$/);
+    await ssh(browserHost, [shapingDirection !== 'up' && 'sudo -n tc qdisc add dev ' + peer + ' root netem rate ' + weakKbps + 'kbit limit 40',
+      shapingDirection !== 'down' && 'sudo -n nsenter -t ' + pid + ' -n tc qdisc add dev eth0 root netem rate ' + weakKbps + 'kbit limit 40'].filter(Boolean).join(' && '));
     phases.push({ phase: 'weak', epochMs: phaseNow() });
     await persist(treatment + '-phases.json', phases);
     await delay(weakMs);
     const qdisc = await ssh(browserHost, 'sudo -n tc -s qdisc show dev ' + peer);
-    await ssh(browserHost, 'sudo -n tc qdisc del dev ' + peer + ' root');
+    const upQdisc = await ssh(browserHost, 'sudo -n nsenter -t ' + pid + ' -n tc -s qdisc show dev eth0');
+    await ssh(browserHost, [shapingDirection !== 'up' && 'sudo -n tc qdisc del dev ' + peer + ' root',
+      shapingDirection !== 'down' && 'sudo -n nsenter -t ' + pid + ' -n tc qdisc del dev eth0 root'].filter(Boolean).join(' && '));
     phases.push({ phase: 'recovery', epochMs: phaseNow() });
     await persist(treatment + '-phases.json', phases);
     await delay(recoveryMs);
     phases.push({ phase: 'end', epochMs: phaseNow() });
     await persist(treatment + '-phases.json', phases);
+    // All end-phase commands must have an equal, complete one-second observation horizon.
+    await delay(1100);
     await writeFile(join(directory, treatment + '-weak-qdisc.txt'), qdisc);
+    await writeFile(join(directory, treatment + '-weak-up-qdisc.txt'), upQdisc);
     for (const [label, name] of [['healthy', healthy], ['weak', weak]]) {
       const raw = await ssh(browserHost, 'docker exec ' + name + ' cat /tmp/adaptive-samples.jsonl');
       await writeFile(join(directory, treatment + '-' + label + '-samples.jsonl'), raw);
       await writeFile(join(directory, treatment + '-' + label + '-session.json'),
         await ssh(browserHost, 'docker exec ' + name + ' cat /tmp/adaptive-session.json'));
+      await writeFile(join(directory, treatment + '-' + label + '-commands.jsonl'),
+        await ssh(browserHost, 'docker exec ' + name + ' cat /tmp/adaptive-commands.jsonl'));
       await writeFile(join(directory, treatment + '-' + label + '-log.txt'),
         await ssh(browserHost, 'docker exec ' + name + ' cat /tmp/adaptive-peer.log'));
     }

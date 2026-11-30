@@ -112,8 +112,10 @@ Results are written to `.runtime/video-results.json` and contain no credentials 
 
 `adaptive-host.mjs` runs a real ROS 2 Jazzy RGB publisher, the production bridge and two Chromium
 viewers. One shared encoder serves both viewers. A Linux `netem` queue constrains one browser
-container's receive path during the middle phase. The viewer sends only `hello` and `video.subscribe`
-over the required session channels. Receiver Reports and REMB travel through native RTCP.
+container's path during the middle phase. Receiver Reports and REMB travel through native RTCP.
+Each viewer also publishes an isolated command string at 10 Hz. A real ROS subscription echoes it
+on `/adaptive/ack`; only the returned topic message counts as a command response. Publication
+receipts do not count. This command traffic carries no application rate feedback.
 
 Build the source image on the ROS host and the browser image on the browser host from this checkout.
 The ROS image uses Ubuntu 24.04, matching the L4T R39 plugins in the hardware experiment.
@@ -151,8 +153,10 @@ Clock observations bound phase alignment, with two-second edge trimming for comp
 | `ADAPTIVE_WIDTH`, `ADAPTIVE_HEIGHT`, `ADAPTIVE_FPS` | `640`, `480`, `30` | Live ROS input geometry and rate |
 | `ADAPTIVE_BITRATE`, `ADAPTIVE_MIN_BITRATE` | `1200000`, `150000` | Encoder ceiling and adaptive floor, in bits per second |
 | `ADAPTIVE_WEAK_KBPS` | `400` | Receive cap on the weak viewer, with a 40-packet queue |
+| `ADAPTIVE_DIRECTION` | `down` | `down`, `up` or `both`; up is container `eth0` egress, down is its host veth egress. Defaults preserve the original receive-only experiment |
 | `ADAPTIVE_WARMUP_MS` | `5000` | Warmup before the clean phase |
-| `ADAPTIVE_CLEAN_MS`, `ADAPTIVE_WEAK_MS`, `ADAPTIVE_RECOVERY_MS` | `12000`, `20000`, `20000` | Phase durations |
+| `ADAPTIVE_CLEAN_MS`, `ADAPTIVE_WEAK_MS`, `ADAPTIVE_RECOVERY_MS` | `12000`, `30000`, `45000` | Requested phase durations; actual boundaries include setup/removal overhead and are recorded |
+| `ADAPTIVE_MIN_FRAMERATE` | unset | Optional adaptive encoder admission-rate floor; omit for the bitrate-only reference |
 | `ADAPTIVE_TREATMENTS` | `fixed,adaptive` | Run both arms, or select one arm for a bounded follow-up |
 
 For NVENC, use `ADAPTIVE_BACKEND=l4t_v4l2`. The harness reuses `hardwareArgs()` from
@@ -170,6 +174,25 @@ ADAPTIVE_TREATMENTS=adaptive ADAPTIVE_MIN_BITRATE=64000 ADAPTIVE_RECOVERY_MS=450
   node tests/video/adaptive-host.mjs
 node tests/video/adaptive-analyze.mjs .runtime/adaptive-host-<new-id> .runtime/adaptive-host-<fixed-reference-id>
 ```
+
+For the command and frame-admission comparison use `ADAPTIVE_DIRECTION=both`,
+`ADAPTIVE_MIN_BITRATE=64000`, `ADAPTIVE_MIN_FRAMERATE=5`, `ADAPTIVE_WEAK_MS=30000` and
+`ADAPTIVE_RECOVERY_MS=45000`. Run fixed and adaptive together, then run an adaptive-only arm
+with `ADAPTIVE_MIN_FRAMERATE` unset to preserve the bitrate-only baseline. The analyzer refuses
+fixed references with a different direction or command workload. To reproduce the original
+video-only timing, set 20000 for both weak and recovery durations; historical video-only artifacts
+remain separate from the newer command-traffic experiment.
+
+```sh
+node tests/video/adaptive-command-analyze.mjs .runtime/adaptive-host-<run-id>
+```
+
+Command statistics group unique IDs by their send timestamp, use browser monotonic RTT, and
+report sent counts, send errors, 100 ms responses, missing responses at one second, and responses
+that arrived after the phase ended. One-second counts exclude right-censored sends explicitly.
+Capture continues at least 1.1 s after the final boundary. Raw command logs distinguish healthy
+and weak viewers; a response for the other viewer cannot satisfy an ID. The fixed and adaptive
+arms use the same reliable ROS QoS and ordered reliable DataChannel for commands and echoes.
 
 Each evidence directory contains configurations, phase markers, source diagnostics, per-second
 browser statistics, presentation timestamps, and weak-path queue counters. Capture logs remain
@@ -215,3 +238,53 @@ The recorded runs used derived, compiled benchmark images with the required GStr
 packages; the standalone Dockerfiles above document equivalent preparation and were not
 separately rebuilt for these measurements. Raw captures remain under `.runtime` and are not
 committed. Failed infrastructure attempts are retained separately and excluded from the table.
+
+### Command echo and selective frame-admission follow-up
+
+Production revision `e490752` was tested with the same detailed 640×480@30 live ROS input,
+two simultaneous viewers, 1.2 Mbit/s ceiling, 64 kbit/s adaptive floor, and optional 5 fps
+minimum admission rate. Only the weak viewer had both directions capped at 400 kbit/s with
+40-packet queues. Requested impairment/recovery durations were 30/45 s; measured impairment
+boundaries span about 30.9 s because queue setup/removal is included. Both viewers offered
+10 commands/s using the same reliable transport and ROS echo node.
+
+| Weak-viewer command cohort | Sent / echoed | Echoed within 100 ms | Missing at 1 s | RTT p95 among returned echoes |
+| --- | --- | --- | --- | --- |
+| Fixed, impairment | 309 / 29 | 0 | 302 | 21.147 s |
+| Fixed, recovery | 450 / 0 | 0 | 450 | unavailable |
+| Adaptive bitrate only, impairment | 308 / 182 | 0 | 308 | 29.304 s |
+| Adaptive bitrate only, recovery | 450 / 0 | 0 | 450 | unavailable |
+| Adaptive bitrate + frame admission, impairment | 309 / 308 | 253 | 37 | 1.779 s |
+| Adaptive bitrate + frame admission, recovery | 450 / 448 | 448 | 2 | 13.2 ms |
+
+The fixed weak peer transitioned through disconnected to failed; its full offered command
+denominator is retained. Its healthy viewer returned all 309 impairment commands within
+100 ms. The adaptive weak peer stayed connected. Its three unmatched command IDs cluster
+around the recovery transition (−73, +27 and +127 ms relative to the marker); the mechanism is
+unassigned and alignment uncertainty is a few hundred milliseconds. They remain missing in
+the raw counts. Long RTTs and missing responses are not hidden by reporting only a median.
+
+With frame admission, the stable last-eight-second weak tail emitted 86.1 kbit/s pre-network
+RTP at a roughly 79 kbit/s target. The weak viewer decoded 4.98 fps, displayed 4.82 fps, and
+had a 440 ms maximum display gap in that tail (500 ms over the edge-trimmed full weak phase).
+The shared encoder also lowered the healthy viewer's frame rate. Recovery remained limited:
+after 45 s the target had reached only 133.4 kbit/s and admission remained 5 fps. These results
+show a continuity/command improvement in this single run, with a prolonged quality tradeoff.
+
+The same-input bitrate-only adaptive baseline is retained in
+`.runtime/adaptive-host-25e5887ce2`. Its weak phase decoded/displayed only 0.037 fps with a
+24.357 s maximum display gap. Its stable weak tail emitted 360 kbit/s pre-network RTP at the
+64 kbit/s target. Of its 182 eventually echoed weak commands, 168 returned after the impairment
+ended; none returned within one second. Its video recovered to 29.9 fps in the first 20 s, but
+its recovery command cohort still had no echoes. This does not establish the mechanism of the
+command-path stall. The healthy viewer returned 438/450 recovery commands, 434 within 100 ms,
+so this arm also contains some loss outside the constrained peer. No arm was discarded or
+repeated to replace an unfavorable observation; these single runs need repetitions before
+estimating failure probabilities.
+
+Evidence: `.runtime/adaptive-host-01449bfc88`, including per-ID command records, phase markers,
+two directional queue counters, encoder diagnostics, and decoder/presentation samples. The
+overall analyzer fails the fixed arm's lost-viewer checks; the adaptive feature checks pass.
+The initial fixed/frame-admission collection predates the explicit 1.1 s final wait; the command
+analyzer reports two healthy fixed-recovery commands as right-censored for its one-second
+metric. Weak-path one-second cohorts are complete. All newer captures apply the final wait.

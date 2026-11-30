@@ -5,6 +5,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
+from std_msgs.msg import String
 
 rclpy.init()
 node = Node('adaptive_image_source')
@@ -17,6 +18,9 @@ if not frames or len(frames) % frame_size:
 publisher = node.create_publisher(Image, '/adaptive/image_raw',
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
 index = 0
+ack_publisher = node.create_publisher(String, '/adaptive/ack', 100)
+command_subscription = node.create_subscription(String, '/adaptive/command',
+    lambda message: ack_publisher.publish(message), 100)
 
 def publish():
     global index
